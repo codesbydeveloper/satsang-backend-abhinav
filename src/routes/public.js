@@ -13,6 +13,7 @@ const { etDate, TZ } = require('../utils/time');
 const { requestDeletion } = require('../utils/deletionRequests');
 const { studentSparks } = require('../utils/studentStatus');
 const { FEATURES, donateUrl } = require('../utils/home');
+const { featuredTracks, jingleConfig } = require('../utils/music');
 
 const router = express.Router();
 
@@ -28,7 +29,15 @@ router.get('/meta/config', async (_req, res) => {
     studentInterestFormUrl: config.studentInterestFormUrl, studentSparks: studentSparks(),
     // Home tab: Donate button ("" = hidden) and the features shown as "Coming Soon" in V1
     donateUrl: (await donateUrl()).value, features: FEATURES,
+    // Opening sound: null = no jingle uploaded (the app plays nothing). The version changes with the file.
+    ...(await jingleConfig()),
   });
+});
+
+// Background music (contract section 7): the up to 3 featured, active tracks, in slot order. Public (Explore mode too).
+// Empty list = the app offers "No Music" only. url contains the content hash: cache the file offline by version.
+router.get('/music', async (_req, res) => {
+  res.json({ tracks: await featuredTracks() });
 });
 
 router.get('/avatars', async (_req, res) => {

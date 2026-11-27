@@ -36,7 +36,7 @@ module.exports = {
   },
   servers: [{ url: '/api/v1' }],
   tags: [
-    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Parent PIN' },
+    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Parent PIN' },
     { name: 'Admin Auth' }, { name: 'Admin Management' }, { name: 'Admin Users' }, { name: 'Admin Moderation' }, { name: 'Admin Audit' }, { name: 'Admin Dashboard' }, { name: 'Admin Deletion Requests' }, { name: 'Referrals' }, { name: 'Admin Referrals' }, { name: 'Export' },
   ],
   components: {
@@ -105,6 +105,16 @@ module.exports = {
         imageUrl: str({ nullable: true }), publishAt: str({ format: 'date-time' }), pinned: bool(),
       }),
       AdminNews: { allOf: [ref('News'), obj({ active: bool(), createdBy: int({ nullable: true }), updatedBy: int({ nullable: true }), createdAt: str(), updatedAt: str({ nullable: true }) })] },
+      MusicTrack: obj({
+        id: int(), slot: int({ nullable: true, minimum: 1, maximum: 3, description: 'Featured slot 1–3; null = not offered in the app' }),
+        title: obj({ en: str(), gu: str({ nullable: true }) }),
+        url: str({ example: 'https://api.example.org/media/music/3f1c…e9.mp3', description: 'Absolute; the file name is the SHA-256 of the content, served with Cache-Control max-age=1 year, immutable' }),
+        version: str({ example: '3f1c0a9b2d4e6f81', description: 'First 16 hex chars of the SHA-256: changes whenever the file changes. Cache offline by id + version.' }),
+        mimeType: str({ enum: ['audio/mpeg', 'audio/ogg', 'audio/mp4'] }), duration: { type: 'number', description: 'Seconds (read by the server from the file)' }, size: int({ description: 'Bytes' }),
+      }),
+      AdminMusicTrack: { allOf: [ref('MusicTrack'), obj({ active: bool(), sha256: str(), createdBy: int({ nullable: true }), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
+      Jingle: obj({ url: str(), version: str(), mimeType: str(), duration: { type: 'number' }, size: int(), updatedBy: int({ nullable: true }), updatedAt: str() }),
+      MusicLimits: obj({ maxBytes: int({ example: 10485760 }), maxMb: int({ example: 10 }), extensions: { type: 'array', items: str(), example: ['mp3', 'ogg', 'm4a'] }, featuredSlots: int({ example: 3 }) }),
       Feedback: obj({
         id: int(), accountId: int(), profileId: int(), username: str(), isChild: bool(), category: str({ enum: ['bug', 'idea', 'other'] }),
         message: str(), appVersion: str({ nullable: true }), device: str({ nullable: true }), status: str({ enum: ['open', 'resolved'] }),
@@ -183,7 +193,12 @@ module.exports = {
         ageGroups: { type: 'array', items: obj({ key: str(), label: str(), minAge: int(), maxAge: int({ nullable: true }) }) }, serverTimeUtc: str({ format: 'date-time' }), gameDay: str({ format: 'date' }), gameTimeZone: str(),
         studentInterestFormUrl: str({ example: '' }), studentSparks: obj({ verified: int({ example: 10 }), interestConfirmed: int({ example: 5 }) }),
         donateUrl: str({ example: '', description: 'Home tab Donate button: Loyadham’s official donation page (Full Admin setting, default DONATE_URL); empty = hide the button' }),
-        features: obj({ leaderboards: str({ enum: ['coming_soon'] }), customizeAvatar: str({ enum: ['coming_soon'] }) }) })) } }) },
+        features: obj({ leaderboards: str({ enum: ['coming_soon'] }), customizeAvatar: str({ enum: ['coming_soon'] }) }),
+        jingleUrl: str({ nullable: true, description: 'Opening sound (played when the app opens); null = no jingle uploaded: play nothing' }),
+        jingleVersion: str({ nullable: true, description: 'Changes whenever the jingle file changes: re-download only then' }) })) } }) },
+    '/music': { get: op('Meta', 'Background music: the up to 3 featured, active tracks in slot order (public, works in Explore mode)', {
+      description: 'An empty list means no music is uploaded yet: offer "No Music" only. Download each file once and cache it offline by id + version; a new version means a new file.',
+      responses: { 200: ok('Tracks', obj({ tracks: { type: 'array', items: ref('MusicTrack') } })) } }) },
     '/avatars': { get: op('Meta', 'The 16 fixed V1 avatars: ids 1–10 animal (shadow, frosty, waddles, turbo, blaze, zippy, bamboo, ace, mango, coco), 11–16 human (young_boy, young_man, gentleman, young_girl, young_woman, lady)', { responses: { 200: ok('Avatar list') } }) },
     '/usernames/check': { get: op('Meta', 'Is a username available and allowed?', {
       parameters: [{ name: 'username', in: 'query', required: true, schema: str() }],
@@ -648,6 +663,35 @@ module.exports = {
     '/admin/feedback/{id}': { patch: op('Admin Home', 'Mark resolved or open again, with an optional note (Full Admin, audited feedback.resolved / feedback.reopened)', {
       security: admin, parameters: [idParam], requestBody: body(obj({ status: str({ enum: ['open', 'resolved'] }), note: str({ maxLength: 500, nullable: true }) }, ['status'])),
       responses: { 200: ok('Updated', obj({ feedback: ref('Feedback') })), ...errors(400, 401, 403, 404) } }) },
+    '/admin/music': {
+      get: op('Admin Music', 'All music tracks incl. inactive (featured first), the opening jingle and the upload limits (Full Admin + Content Editor)', {
+        security: admin, responses: { 200: ok('Music', obj({ tracks: { type: 'array', items: ref('AdminMusicTrack') }, jingle: { ...ref('Jingle'), nullable: true }, limits: ref('MusicLimits') })), ...errors(401, 403) } }),
+      post: op('Admin Music', 'Upload a track: MP3, OGG or M4A, at most MUSIC_MAX_MB (10) MB (audited music.uploaded). New tracks are active and not featured.', {
+        description: 'The extension, the declared type and the bytes themselves are checked, and the server reads the duration. 400 FILE_REQUIRED / FILE_TYPE_NOT_ALLOWED / AUDIO_INVALID, 413 FILE_TOO_LARGE, 409 TRACK_DUPLICATE (same file already uploaded).',
+        security: admin, requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }), titleEn: str({ maxLength: 100 }), titleGu: str({ maxLength: 100 }) }, ['file', 'titleEn']) } } },
+        responses: { 201: ok('Uploaded', obj({ track: ref('AdminMusicTrack') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 409) } }),
+    },
+    '/admin/music/featured': {
+      put: op('Admin Music', 'Set the 3 featured slots at once: slots[0] = slot 1 … slots[2] = slot 3, null = empty (audited music.featured_changed from → to)', {
+        description: 'A track fills at most one slot (400 SLOT_DUPLICATE) and must be active (409 TRACK_INACTIVE). [null, null, null] = no music in the app.',
+        security: admin, requestBody: body(obj({ slots: { type: 'array', minItems: 3, maxItems: 3, items: int({ nullable: true }), example: [4, null, 7] } }, ['slots'])),
+        responses: { 200: ok('Saved', obj({ slots: { type: 'array', items: int({ nullable: true }) }, tracks: { type: 'array', items: ref('AdminMusicTrack') } })), ...errors(400, 401, 403, 404, 409) } }),
+    },
+    '/admin/music/jingle': {
+      get: op('Admin Music', 'The opening jingle (null = none) and the upload limits', { security: admin, responses: { 200: ok('Jingle', obj({ jingle: { ...ref('Jingle'), nullable: true }, limits: ref('MusicLimits') })), ...errors(401, 403) } }),
+      put: op('Admin Music', 'Upload or replace the opening jingle (same file rules as tracks; audited jingle.uploaded / jingle.replaced). The old file is removed.', {
+        security: admin, requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }) }, ['file']) } } },
+        responses: { 201: ok('Uploaded (first jingle)', obj({ jingle: ref('Jingle') })), 200: ok('Replaced', obj({ jingle: ref('Jingle') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403) } }),
+      delete: op('Admin Music', 'Remove the opening jingle: the app then plays no opening sound (audited jingle.removed)', { security: admin, responses: { 200: ok('Removed', obj({ deleted: bool() })), ...errors(401, 403, 404) } }),
+    },
+    '/admin/music/{id}': {
+      get: op('Admin Music', 'One track', { security: admin, parameters: [idParam], responses: { 200: ok('Track', obj({ track: ref('AdminMusicTrack') })), ...errors(401, 403, 404) } }),
+      patch: op('Admin Music', 'Edit the titles or activate / deactivate (audited music.updated from → to). A featured track cannot be deactivated (409 TRACK_FEATURED).', {
+        security: admin, parameters: [idParam], requestBody: body(obj({ titleEn: str({ maxLength: 100 }), titleGu: str({ maxLength: 100, nullable: true }), active: bool() })),
+        responses: { 200: ok('Updated', obj({ track: ref('AdminMusicTrack') })), ...errors(400, 401, 403, 404, 409) } }),
+      delete: op('Admin Music', 'Delete a track and its file (audited music.deleted). Not while it is in a featured slot (409 TRACK_FEATURED).', {
+        security: admin, parameters: [idParam], responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404, 409) } }),
+    },
     '/admin/audit-log': { get: op('Admin Audit', 'Who changed what and when (Full Admin, read-only)', {
       security: admin, parameters: ['adminId', 'action', 'entityType', 'from', 'to', 'page', 'pageSize'].map((n) => ({ name: n, in: 'query', schema: str() })), responses: { 200: ok('Audit entries'), ...errors(401, 403) } }) },
   },

@@ -1,4 +1,5 @@
 require('dotenv').config({ quiet: true, path: process.env.NODE_ENV === 'test' ? '.env.test' : '.env' });
+const path = require('path');
 
 const bool = (v, d = false) => (v === undefined ? d : String(v).toLowerCase() === 'true');
 
@@ -48,6 +49,10 @@ const config = {
   // Home tab Donate button: Loyadham's official donation page ("" = the app hides the button). A Full Admin can
   // change it in the Admin Panel (app_settings donate_url overrides this default).
   donateUrl: (process.env.DONATE_URL || '').trim(),
+  // Uploaded media (background music, opening jingle): folder on this server, served at /media. Tests use their own.
+  mediaDir: path.resolve(process.env.MEDIA_DIR || path.join(__dirname, '..', process.env.NODE_ENV === 'test' ? 'tmp/test-media' : 'media')),
+  // Largest music / jingle upload in MB.
+  musicMaxMb: Number(process.env.MUSIC_MAX_MB || 10),
   minAppVersion: process.env.MIN_APP_VERSION || '1.0.0',
   privacyPolicyVersion: process.env.PRIVACY_POLICY_VERSION || '1.0',
   parentalConsentAge: Number(process.env.PARENTAL_CONSENT_AGE || 13),
@@ -60,7 +65,7 @@ try { new Intl.DateTimeFormat('en', { timeZone: config.dashboardTimeZone }); } c
   throw new Error(`DASHBOARD_TIMEZONE "${config.dashboardTimeZone}" is not a valid IANA time zone (e.g. Asia/Kolkata)`);
 }
 
-for (const [name, v, min, max] of [['MAX_FULL_ADMINS', config.maxFullAdmins, 1, 100], ['ADMIN_REFRESH_DAYS', config.adminRefreshDays, 1, 365]]) {
+for (const [name, v, min, max] of [['MAX_FULL_ADMINS', config.maxFullAdmins, 1, 100], ['MUSIC_MAX_MB', config.musicMaxMb, 1, 50],['ADMIN_REFRESH_DAYS', config.adminRefreshDays, 1, 365]]) {
   if (!Number.isInteger(v) || v < min || v > max) throw new Error(`${name} must be a whole number from ${min} to ${max}`);
 }
 for (const [name, v] of [['STUDENT_VERIFIED_SPARKS', config.studentVerifiedSparks], ['STUDENT_INTEREST_SPARKS', config.studentInterestSparks]]) {
