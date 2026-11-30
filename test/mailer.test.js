@@ -33,8 +33,8 @@ test('the logo URL is PUBLIC_BASE_URL + /static/email-logo.png (default http://l
 test('verification email: the client\'s exact subject and content, 15 minutes, code easy to extract', async () => {
   await mailer.sendVerificationCode('a@example.org', '482913');
   const m = last();
-  assert.equal(m.subject, '482913 is your Satsang Spark verification code');
-  assert.equal(m.text, `Your Satsang Spark verification code is 482913.
+  assert.equal(m.subject, 'Use 482913 to verify your Satsang Spark email');
+  assert.equal(m.text, `Use 482913 to verify your Satsang Spark email.
 
 🙏 Welcome to Satsang Spark!
 
@@ -100,10 +100,10 @@ Wishing you all the best.
 test('every email is sent as plain text + the shared branded layout with the logo', async () => {
   const at = new Date('2026-11-23T15:04:05Z');
   const sends = [
-    ['123456 is your Satsang Spark verification code', () => mailer.sendVerificationCode('a@example.org', '123456'), ['123456']],
-    ['654321 is your Satsang Spark password reset code', () => mailer.sendPasswordResetCode('a@example.org', '654321'), ['654321', 'This code expires in 15 minutes.']],
+    ['Use 123456 to verify your Satsang Spark email', () => mailer.sendVerificationCode('a@example.org', '123456'), ['123456']],
+    ['Use 654321 to reset your Satsang Spark password', () => mailer.sendPasswordResetCode('a@example.org', '654321'), ['654321', 'This code expires in 15 minutes.']],
     ['🙏 Satsang Spark – Account Deletion Confirmation', () => mailer.sendAccountDeletedEmail('a@example.org'), ['successfully deleted']],
-    ['111222 is your Satsang Spark admin login code', () => mailer.sendAdminLoginCode('a@example.org', '111222'), ['111222', 'It expires in 10 minutes.']],
+    ['Use 111222 to sign in to Satsang Spark Admin', () => mailer.sendAdminLoginCode('a@example.org', '111222'), ['111222', 'It expires in 10 minutes.']],
     ["You've been invited to the Satsang Spark Admin Panel",
       () => mailer.sendAdminInvite('a@example.org', { name: 'Priya', invitedBy: 'boss', role: 'content_editor', link: 'http://localhost:5173/accept-invite?token=abc_DEF-123' }),
       ['Hello Priya,', 'as Content Editor.', 'href="http://localhost:5173/accept-invite?token=abc_DEF-123"', 'Choose your password']],
@@ -124,17 +124,17 @@ test('every email is sent as plain text + the shared branded layout with the log
   assert.equal(last().text.match(/CODE:\n(\d{6})\n/)[1], '654321');
 });
 
-test('code emails are Gmail "Copy code" friendly: code-first subject, clear first text line, plain digits, one HTML element', async () => {
+test('code emails are Gmail "Copy code" friendly: Google-style subject, same first text line, plain digits, one HTML element', async () => {
   const cases = [
-    [() => mailer.sendVerificationCode('a@example.org', '602032'), 'verification code'],
-    [() => mailer.sendPasswordResetCode('a@example.org', '602032'), 'password reset code'],
-    [() => mailer.sendAdminLoginCode('a@example.org', '602032'), 'admin login code'],
+    [() => mailer.sendVerificationCode('a@example.org', '602032'), 'verify your Satsang Spark email'],
+    [() => mailer.sendPasswordResetCode('a@example.org', '602032'), 'reset your Satsang Spark password'],
+    [() => mailer.sendAdminLoginCode('a@example.org', '602032'), 'sign in to Satsang Spark Admin'],
   ];
   for (const [send, what] of cases) {
     await send();
     const m = last();
-    assert.equal(m.subject, `602032 is your Satsang Spark ${what}`);
-    assert.equal(m.text.split('\n')[0].replace(/ It expires.*$/, ''), `Your Satsang Spark ${what} is 602032.`);
+    assert.equal(m.subject, `Use 602032 to ${what}`);
+    assert.equal(m.text.split('\n')[0].replace(/ It expires.*$/, ''), `Use 602032 to ${what}.`);
     assert.ok(!/6\s+0\s*2|0\s+3\s*2/.test(m.text), `${what}: digits not spaced in text`);
     const box = m.html.match(/<p style="([^"]*)">602032<\/p>/);
     assert.ok(box, `${what}: code is one text element in the HTML`);

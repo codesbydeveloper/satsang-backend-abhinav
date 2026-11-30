@@ -84,11 +84,15 @@ const NO_SHARE = '🔒 Please do not share this code with anyone.';
 
 /**
  * Code emails are shaped so Gmail shows its built-in "Copy code" box (no button or script in the email): the subject
- * starts with the code ("<CODE> is your Satsang Spark … code"), the text part opens with "Your Satsang Spark … code is
- * <CODE>.", and the code is plain digits everywhere (one text element in the HTML; its spacing is CSS letter-spacing).
+ * follows Google's own OTP pattern ("Use <CODE> to verify your Satsang Spark email"), the text part opens with the same
+ * sentence plus a full stop, and the code is plain digits everywhere (one text element in the HTML; its spacing is CSS
+ * letter-spacing).
  */
-const codeSubject = (code, what) => `${code} is your Satsang Spark ${what}`;
-const codeLine = (code, what) => `Your Satsang Spark ${what} is ${code}.`;
+const VERIFY = 'verify your Satsang Spark email';
+const RESET = 'reset your Satsang Spark password';
+const ADMIN_SIGN_IN = 'sign in to Satsang Spark Admin';
+const codeSubject = (code, action) => `Use ${code} to ${action}`;
+const codeLine = (code, action) => `${codeSubject(code, action)}.`;
 
 /** Client content (Part A). The code is also on its own line after "CODE:" so it is easy to extract from the text part. */
 function sendVerificationCode(to, code) {
@@ -99,8 +103,8 @@ function sendVerificationCode(to, code) {
   const ignore = "If you didn't request this code, you can safely ignore this email.";
   return sendMail({
     to,
-    subject: codeSubject(code, 'verification code'),
-    text: `${codeLine(code, 'verification code')}
+    subject: codeSubject(code, VERIFY),
+    text: `${codeLine(code, VERIFY)}
 
 ${title}
 
@@ -127,8 +131,8 @@ function sendPasswordResetCode(to, code) {
   const ignore = "If you didn't request this code, you can safely ignore this email. Your password stays the same.";
   return sendMail({
     to,
-    subject: codeSubject(code, 'password reset code'),
-    text: `${codeLine(code, 'password reset code')}
+    subject: codeSubject(code, RESET),
+    text: `${codeLine(code, RESET)}
 
 ${intro}
 
@@ -166,8 +170,8 @@ const sendAccountDeletedEmail = (to) => sendMail({
 /** Admin Panel login code (second login step). Fixed text + the code only: no other data. */
 const sendAdminLoginCode = (to, code) => sendMail({
   to,
-  subject: codeSubject(code, 'admin login code'),
-  text: `${codeLine(code, 'admin login code')} It expires in 10 minutes. If you didn't try to log in, change your password.`,
+  subject: codeSubject(code, ADMIN_SIGN_IN),
+  text: `${codeLine(code, ADMIN_SIGN_IN)} It expires in 10 minutes. If you didn't try to log in, change your password.`,
   html: brandedHtml({
     title: 'Your admin login code',
     blocks: [{ label: 'Your login code:' }, { code }, { p: 'It expires in 10 minutes.' }, { small: "If you didn't try to log in, change your password." }],

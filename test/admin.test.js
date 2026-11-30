@@ -37,8 +37,8 @@ test('login emails a code; the admin token only comes after the correct code', a
   const mail = h.outbox[0];
   assert.equal(mail.to, a.email);
   const code = h.lastAdminCode(a.email);
-  assert.equal(mail.subject, `${code} is your Satsang Spark admin login code`);
-  assert.equal(mail.text, `Your Satsang Spark admin login code is ${code}. It expires in 10 minutes. If you didn't try to log in, change your password.`);
+  assert.equal(mail.subject, `Use ${code} to sign in to Satsang Spark Admin`);
+  assert.equal(mail.text, `Use ${code} to sign in to Satsang Spark Admin. It expires in 10 minutes. If you didn't try to log in, change your password.`);
   assert.match(mail.html, /^<!doctype html>/);                  // the shared branded layout
   assert.ok(mail.html.includes(`>${code}</p>`));
   assert.ok(!JSON.stringify(l.body).includes(code));
