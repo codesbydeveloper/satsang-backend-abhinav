@@ -113,6 +113,7 @@ module.exports = {
         mimeType: str({ enum: ['audio/mpeg', 'audio/ogg', 'audio/mp4'] }), duration: { type: 'number', description: 'Seconds (read by the server from the file)' }, size: int({ description: 'Bytes' }),
       }),
       AdminMusicTrack: { allOf: [ref('MusicTrack'), obj({ active: bool(), sha256: str(), createdBy: int({ nullable: true }), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
+      // One admin-uploaded sound (opening jingle, onboarding loop, congrats)
       Jingle: obj({ url: str(), version: str(), mimeType: str(), duration: { type: 'number' }, size: int(), updatedBy: int({ nullable: true }), updatedAt: str() }),
       MusicLimits: obj({ maxBytes: int({ example: 10485760 }), maxMb: int({ example: 10 }), extensions: { type: 'array', items: str(), example: ['mp3', 'ogg', 'm4a'] }, featuredSlots: int({ example: 3 }) }),
       Feedback: obj({
@@ -195,7 +196,11 @@ module.exports = {
         donateUrl: str({ example: '', description: 'Home tab Donate button: Loyadham’s official donation page (Full Admin setting, default DONATE_URL); empty = hide the button' }),
         features: obj({ leaderboards: str({ enum: ['coming_soon'] }), customizeAvatar: str({ enum: ['coming_soon'] }) }),
         jingleUrl: str({ nullable: true, description: 'Opening sound (played when the app opens); null = no jingle uploaded: play nothing' }),
-        jingleVersion: str({ nullable: true, description: 'Changes whenever the jingle file changes: re-download only then' }) })) } }) },
+        jingleVersion: str({ nullable: true, description: 'Changes whenever the jingle file changes: re-download only then' }),
+        onboardingUrl: str({ nullable: true, description: 'Background loop on Welcome / Sign up / profile setup; null = not uploaded: play nothing' }),
+        onboardingVersion: str({ nullable: true, description: 'Changes whenever the onboarding file changes: re-download only then' }),
+        congratsUrl: str({ nullable: true, description: 'One-shot sound on the Congratulations page; null = not uploaded: play nothing' }),
+        congratsVersion: str({ nullable: true, description: 'Changes whenever the congrats file changes: re-download only then' }) })) } }) },
     '/music': { get: op('Meta', 'Background music: the up to 3 featured, active tracks in slot order (public, works in Explore mode)', {
       description: 'An empty list means no music is uploaded yet: offer "No Music" only. Download each file once and cache it offline by id + version; a new version means a new file.',
       responses: { 200: ok('Tracks', obj({ tracks: { type: 'array', items: ref('MusicTrack') } })) } }) },
@@ -664,8 +669,9 @@ module.exports = {
       security: admin, parameters: [idParam], requestBody: body(obj({ status: str({ enum: ['open', 'resolved'] }), note: str({ maxLength: 500, nullable: true }) }, ['status'])),
       responses: { 200: ok('Updated', obj({ feedback: ref('Feedback') })), ...errors(400, 401, 403, 404) } }) },
     '/admin/music': {
-      get: op('Admin Music', 'All music tracks incl. inactive (featured first), the opening jingle and the upload limits (Full Admin + Content Editor)', {
-        security: admin, responses: { 200: ok('Music', obj({ tracks: { type: 'array', items: ref('AdminMusicTrack') }, jingle: { ...ref('Jingle'), nullable: true }, limits: ref('MusicLimits') })), ...errors(401, 403) } }),
+      get: op('Admin Music', 'All music tracks incl. inactive (featured first), the opening jingle, the onboarding and congrats sounds and the upload limits (Full Admin + Content Editor)', {
+        security: admin, responses: { 200: ok('Music', obj({ tracks: { type: 'array', items: ref('AdminMusicTrack') }, jingle: { ...ref('Jingle'), nullable: true },
+          onboarding: { ...ref('Jingle'), nullable: true }, congrats: { ...ref('Jingle'), nullable: true }, limits: ref('MusicLimits') })), ...errors(401, 403) } }),
       post: op('Admin Music', 'Upload a track: MP3, OGG or M4A, at most MUSIC_MAX_MB (10) MB (audited music.uploaded). New tracks are active and not featured.', {
         description: 'The extension, the declared type and the bytes themselves are checked, and the server reads the duration. 400 FILE_REQUIRED / FILE_TYPE_NOT_ALLOWED / AUDIO_INVALID, 413 FILE_TOO_LARGE, 409 TRACK_DUPLICATE (same file already uploaded).',
         security: admin, requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }), titleEn: str({ maxLength: 100 }), titleGu: str({ maxLength: 100 }) }, ['file', 'titleEn']) } } },
@@ -684,6 +690,17 @@ module.exports = {
         responses: { 201: ok('Uploaded (first jingle)', obj({ jingle: ref('Jingle') })), 200: ok('Replaced', obj({ jingle: ref('Jingle') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403) } }),
       delete: op('Admin Music', 'Remove the opening jingle: the app then plays no opening sound (audited jingle.removed)', { security: admin, responses: { 200: ok('Removed', obj({ deleted: bool() })), ...errors(401, 403, 404) } }),
     },
+    // Onboarding loop and congrats sound: same rules and shape as the jingle (response key = the sound's name)
+    ...Object.fromEntries([
+      ['onboarding', 'onboarding sound (background loop on Welcome / Sign up / profile setup)', 'ONBOARDING_NOT_FOUND'],
+      ['congrats', 'congrats sound (one-shot on the Congratulations page)', 'CONGRATS_NOT_FOUND'],
+    ].map(([k, what, nf]) => [`/admin/music/${k}`, {
+      get: op('Admin Music', `The ${what} (null = none) and the upload limits`, { security: admin, responses: { 200: ok('Sound', obj({ [k]: { ...ref('Jingle'), nullable: true }, limits: ref('MusicLimits') })), ...errors(401, 403) } }),
+      put: op('Admin Music', `Upload or replace the ${what} (same file rules as tracks; audited ${k}.uploaded / ${k}.replaced). The old file is removed.`, {
+        security: admin, requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }) }, ['file']) } } },
+        responses: { 201: ok('Uploaded (first time)', obj({ [k]: ref('Jingle') })), 200: ok('Replaced', obj({ [k]: ref('Jingle') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403) } }),
+      delete: op('Admin Music', `Remove the ${what}: the app then plays nothing there (audited ${k}.removed; 404 ${nf} when none)`, { security: admin, responses: { 200: ok('Removed', obj({ deleted: bool() })), ...errors(401, 403, 404) } }),
+    }])),
     '/admin/music/{id}': {
       get: op('Admin Music', 'One track', { security: admin, parameters: [idParam], responses: { 200: ok('Track', obj({ track: ref('AdminMusicTrack') })), ...errors(401, 403, 404) } }),
       patch: op('Admin Music', 'Edit the titles or activate / deactivate (audited music.updated from → to). A featured track cannot be deactivated (409 TRACK_FEATURED).', {

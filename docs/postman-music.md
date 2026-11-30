@@ -2,7 +2,7 @@
 
 Base URL `http://localhost:3000/api/v1` (start the server with `npm run dev`). In Postman: *Import → Raw text* and paste
 any command below (for uploads Postman shows a *form-data* body with a **File** field named `file`). Run
-`npm run migrate` first: **022** adds `music_tracks` and `audio_jingle`.
+`npm run migrate` first: **022** adds `music_tracks` and `audio_jingle`, **023** adds `audio_sounds` (onboarding / congrats).
 
 Optional settings:
 - `MEDIA_DIR`: where uploaded files are stored (default `./media`, git-ignored). On the live server use a folder that
@@ -102,5 +102,27 @@ curl -s -X DELETE http://localhost:3000/api/v1/admin/music/jingle -H "Authorizat
 ```
 The delete removes the jingle (config back to `null`; audit `jingle.removed`); a second delete is 404 `JINGLE_NOT_FOUND`.
 
-## 7. Roles
+## 7. Onboarding loop and congrats sound
+Run `npm run migrate` first (**023** adds `audio_sounds`). Two more single sounds work exactly like the jingle:
+`onboarding` (background loop on Welcome / Sign up / profile setup) and `congrats` (one-shot on the Congratulations page).
+```bash
+curl -s -X PUT http://localhost:3000/api/v1/admin/music/onboarding -H "Authorization: Bearer <adminToken>" -F "file=@onboarding.mp3;type=audio/mpeg"
+curl -s -X PUT http://localhost:3000/api/v1/admin/music/congrats -H "Authorization: Bearer <adminToken>" -F "file=@congrats.mp3;type=audio/mpeg"
+curl -s http://localhost:3000/api/v1/meta/config
+```
+Expected: 201 the first time (200 when replacing) `{ onboarding: { url, version, mimeType, duration, size, updatedBy, updatedAt } }`
+(`{ congrats: … }` for the other); the config then has `onboardingUrl` + `onboardingVersion` / `congratsUrl` +
+`congratsVersion` (all `null` until uploaded: the app plays nothing there). Same file rules as tracks; replacing
+removes the old file; a failed upload keeps the current sound. The jingle is not affected.
+
+```bash
+curl -s http://localhost:3000/api/v1/admin/music/onboarding -H "Authorization: Bearer <adminToken>"
+curl -s -X DELETE http://localhost:3000/api/v1/admin/music/onboarding -H "Authorization: Bearer <adminToken>"
+curl -s -X DELETE http://localhost:3000/api/v1/admin/music/congrats -H "Authorization: Bearer <adminToken>"
+```
+The delete sets the config back to `null`; a second delete is 404 `ONBOARDING_NOT_FOUND` / `CONGRATS_NOT_FOUND`.
+`GET /admin/music` also returns `onboarding` and `congrats`. Audit: `onboarding.uploaded` / `.replaced` (with
+`previousVersion`) / `.removed`, and the same for `congrats`.
+
+## 8. Roles
 Content Editors and Full Admins can do everything above. Without an admin token every `/admin/music` call is 401.

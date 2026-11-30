@@ -13,7 +13,7 @@ const { etDate, TZ } = require('../utils/time');
 const { requestDeletion } = require('../utils/deletionRequests');
 const { studentSparks } = require('../utils/studentStatus');
 const { FEATURES, donateUrl } = require('../utils/home');
-const { featuredTracks, jingleConfig } = require('../utils/music');
+const { featuredTracks, soundConfig } = require('../utils/music');
 
 const router = express.Router();
 
@@ -29,8 +29,9 @@ router.get('/meta/config', async (_req, res) => {
     studentInterestFormUrl: config.studentInterestFormUrl, studentSparks: studentSparks(),
     // Home tab: Donate button ("" = hidden) and the features shown as "Coming Soon" in V1
     donateUrl: (await donateUrl()).value, features: FEATURES,
-    // Opening sound: null = no jingle uploaded (the app plays nothing). The version changes with the file.
-    ...(await jingleConfig()),
+    // Admin-uploaded sounds: jingle (app opens), onboarding (loop on Welcome / Sign up / profile setup), congrats
+    // (Congratulations page). null = not uploaded (the app plays nothing). The version changes with the file.
+    ...(await soundConfig()),
   });
 });
 

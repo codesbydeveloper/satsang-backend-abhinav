@@ -33,6 +33,10 @@ test('nothing seeded: no tracks ("No Music" only) and no jingle', async () => {
   const c = await api().get('/api/v1/meta/config');
   assert.equal(c.body.jingleUrl, null);
   assert.equal(c.body.jingleVersion, null);
+  for (const k of ['onboardingUrl', 'onboardingVersion', 'congratsUrl', 'congratsVersion']) {
+    assert.ok(k in c.body, k);
+    assert.equal(c.body[k], null, k);
+  }
   assert.equal(Number((await h.query('SELECT COUNT(*) AS n FROM music_tracks'))[0].n), 0);
 });
 
@@ -224,9 +228,69 @@ test('admin list shows inactive tracks, the jingle and the upload limits; Swagge
   assert.equal(l.body.tracks.length, 1);
   assert.equal(l.body.tracks[0].active, false);
   assert.equal(l.body.jingle, null);
+  assert.equal(l.body.onboarding, null);
+  assert.equal(l.body.congrats, null);
   assert.deepEqual(l.body.limits, { maxBytes: 10 * 1024 * 1024, maxMb: 10, extensions: ['mp3', 'ogg', 'm4a'], featuredSlots: 3 });
 
   const doc = (await api().get('/api-docs.json')).body;
-  for (const p of ['/music', '/admin/music', '/admin/music/{id}', '/admin/music/featured', '/admin/music/jingle']) assert.ok(doc.paths[p], p);
-  assert.ok(doc.paths['/meta/config'].get.responses['200'].content['application/json'].schema.properties.jingleUrl);
+  for (const p of ['/music', '/admin/music', '/admin/music/{id}', '/admin/music/featured', '/admin/music/jingle', '/admin/music/onboarding', '/admin/music/congrats']) assert.ok(doc.paths[p], p);
+  for (const p of ['/admin/music/onboarding', '/admin/music/congrats']) for (const m of ['get', 'put', 'delete']) assert.ok(doc.paths[p][m], `${m} ${p}`);
+  const props = doc.paths['/meta/config'].get.responses['200'].content['application/json'].schema.properties;
+  for (const k of ['jingleUrl', 'jingleVersion', 'onboardingUrl', 'onboardingVersion', 'congratsUrl', 'congratsVersion']) assert.ok(props[k], k);
 });
+
+for (const [name, notFoundCode] of [['onboarding', 'ONBOARDING_NOT_FOUND'], ['congrats', 'CONGRATS_NOT_FOUND']]) {
+  test(`${name} sound: upload, replace (old file removed), validation, remove; /meta/config follows; independent of the jingle`, async () => {
+    const ed = await admin('content_editor', 'ed@example.org');
+    const put = (file, fname = `${name}.mp3`, type = 'audio/mpeg') =>
+      api().put(`/api/v1/admin/music/${name}`).set(ed).attach('file', file, { filename: fname, contentType: type });
+    const jingle = (await putJingle(ed, F.mp3(5))).body.jingle;
+
+    const first = await put(F.mp3(20));
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const s1 = first.body[name];
+    assert.match(s1.url, new RegExp(`^http://localhost:3000/media/${name}/[0-9a-f]{64}\\.mp3$`));
+    assert.equal(s1.mimeType, 'audio/mpeg');
+    let c = (await api().get('/api/v1/meta/config')).body;
+    assert.equal(c[`${name}Url`], s1.url);
+    assert.equal(c[`${name}Version`], s1.version);
+    assert.equal(c.jingleVersion, jingle.version, 'the jingle is untouched');
+    const file = await api().get(new URL(s1.url).pathname);
+    assert.equal(file.status, 200);
+    assert.match(file.headers['cache-control'], /max-age=31536000/);
+    assert.match(file.headers['cache-control'], /immutable/);
+
+    const second = await put(F.ogg(1), `${name}.ogg`, 'audio/ogg');
+    assert.equal(second.status, 200);
+    const s2 = second.body[name];
+    assert.notEqual(s2.version, s1.version);
+    assert.ok(!fs.existsSync(localPath(s1.url)), 'old file removed');
+    assert.equal((await api().get('/api/v1/meta/config')).body[`${name}Version`], s2.version);
+    assert.equal(details((await auditRows(`${name}.replaced`))[0]).previousVersion, s1.version);
+
+    // same validation as music and the jingle
+    assert.equal((await put(Buffer.from('nope nope nope'), 'x.mp3')).body.error.code, 'AUDIO_INVALID');
+    assert.equal((await put(F.mp3(), 'x.wav', 'audio/wav')).body.error.code, 'FILE_TYPE_NOT_ALLOWED');
+    assert.equal((await api().put(`/api/v1/admin/music/${name}`).set(ed)).body.error.code, 'FILE_REQUIRED');
+    assert.equal((await api().get('/api/v1/meta/config')).body[`${name}Version`], s2.version, 'a failed upload keeps the sound');
+
+    const g = await api().get(`/api/v1/admin/music/${name}`).set(ed);
+    assert.equal(g.body[name].version, s2.version);
+    assert.ok(g.body.limits);
+    assert.equal((await api().get('/api/v1/admin/music').set(ed)).body[name].version, s2.version);
+
+    assert.equal((await api().delete(`/api/v1/admin/music/${name}`).set(ed)).status, 200);
+    c = (await api().get('/api/v1/meta/config')).body;
+    assert.equal(c[`${name}Url`], null);
+    assert.equal(c[`${name}Version`], null);
+    assert.equal(c.jingleVersion, jingle.version, 'removing it keeps the jingle');
+    assert.ok(!fs.existsSync(localPath(s2.url)));
+    const again = await api().delete(`/api/v1/admin/music/${name}`).set(ed);
+    assert.equal(again.status, 404);
+    assert.equal(again.body.error.code, notFoundCode);
+    for (const a of [`${name}.uploaded`, `${name}.replaced`, `${name}.removed`]) assert.equal((await auditRows(a)).length, 1, a);
+    assert.equal((await auditRows(`${name}.uploaded`))[0].entity_id, name);
+
+    assert.equal((await api().put(`/api/v1/admin/music/${name}`).attach('file', F.mp3(), { filename: 'a.mp3', contentType: 'audio/mpeg' })).status, 401);
+  });
+}

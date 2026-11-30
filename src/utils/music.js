@@ -107,21 +107,69 @@ const adminTrackView = (r) => ({
 const featuredTracks = async () =>
   (await query('SELECT * FROM music_tracks WHERE is_active = 1 AND featured_slot IS NOT NULL ORDER BY featured_slot')).map(trackView);
 
-const loadJingle = async () => (await query('SELECT * FROM audio_jingle WHERE id = 1'))[0] || null;
-const jingleView = (r) => (r ? {
+/**
+ * Single sounds the admin uploads, replaces or removes (no row = no sound: the app plays nothing). Each is stored in
+ * MEDIA_DIR/<name>/<sha256>.<ext>, audited as <name>.uploaded / .replaced / .removed and reported in /meta/config as
+ * <name>Url + <name>Version. The jingle keeps its own table (migration 022); the others share audio_sounds (023).
+ *   jingle     = opening sound when the app opens
+ *   onboarding = background loop on Welcome / Sign up / profile setup
+ *   congrats   = one-shot on the Congratulations page
+ */
+const SOUNDS = {
+  jingle: { table: 'audio_jingle', keyCol: 'id', key: 1, label: 'opening jingle', notFound: 'JINGLE_NOT_FOUND' },
+  onboarding: { table: 'audio_sounds', keyCol: 'sound_key', key: 'onboarding', label: 'onboarding sound', notFound: 'ONBOARDING_NOT_FOUND' },
+  congrats: { table: 'audio_sounds', keyCol: 'sound_key', key: 'congrats', label: 'congrats sound', notFound: 'CONGRATS_NOT_FOUND' },
+};
+const SOUND_KEYS = Object.keys(SOUNDS);
+
+const loadSound = async (name) => {
+  const s = SOUNDS[name];
+  return (await query(`SELECT * FROM ${s.table} WHERE ${s.keyCol} = ?`, [s.key]))[0] || null;
+};
+/** Inserts or replaces the sound's row (a = inspectUpload result, rel = storeFile path). */
+const saveSound = (name, rel, a, adminId) => {
+  const s = SOUNDS[name];
+  return query(
+    `INSERT INTO ${s.table} (${s.keyCol}, file_path, file_sha256, mime_type, duration_ms, size_bytes, updated_by, updated_at)
+     VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP())
+     ON DUPLICATE KEY UPDATE file_path = VALUES(file_path), file_sha256 = VALUES(file_sha256), mime_type = VALUES(mime_type),
+       duration_ms = VALUES(duration_ms), size_bytes = VALUES(size_bytes), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
+    [s.key, rel, a.sha256, a.mime, a.durationMs, a.size, adminId]);
+};
+const deleteSound = (name) => {
+  const s = SOUNDS[name];
+  return query(`DELETE FROM ${s.table} WHERE ${s.keyCol} = ?`, [s.key]);
+};
+
+const soundView = (r) => (r ? {
   url: fileUrl(r.file_path), version: version(r.file_sha256), mimeType: r.mime_type, duration: seconds(r.duration_ms), size: Number(r.size_bytes),
   updatedBy: r.updated_by == null ? null : Number(r.updated_by), updatedAt: r.updated_at,
 } : null);
+const loadJingle = () => loadSound('jingle');
+const jingleView = soundView;
 
-/** For /meta/config: { jingleUrl, jingleVersion }, both null when no jingle is uploaded. */
-async function jingleConfig() {
-  const j = await loadJingle();
-  return { jingleUrl: j ? fileUrl(j.file_path) : null, jingleVersion: j ? version(j.file_sha256) : null };
+/** For the admin list: { jingle, onboarding, congrats }, each null when not uploaded. */
+async function soundViews() {
+  const out = {};
+  for (const k of SOUND_KEYS) out[k] = soundView(await loadSound(k));
+  return out;
+}
+
+/** For /meta/config: { jingleUrl, jingleVersion, onboardingUrl, …, congratsVersion }; null when that sound is not uploaded. */
+async function soundConfig() {
+  const out = {};
+  for (const k of SOUND_KEYS) {
+    const r = await loadSound(k);
+    out[`${k}Url`] = r ? fileUrl(r.file_path) : null;
+    out[`${k}Version`] = r ? version(r.file_sha256) : null;
+  }
+  return out;
 }
 
 const limits = () => ({ maxBytes: MAX_BYTES(), maxMb: config.musicMaxMb, extensions: EXTENSIONS, featuredSlots: FEATURED_SLOTS });
 
 module.exports = {
   FEATURED_SLOTS, FORMATS, EXTENSIONS, uploadOne, inspectUpload, storeFile, removeFile, trackView, adminTrackView,
-  featuredTracks, loadJingle, jingleView, jingleConfig, limits,
+  featuredTracks, SOUNDS, SOUND_KEYS, loadSound, saveSound, deleteSound, soundView, soundViews, soundConfig,
+  loadJingle, jingleView, limits,
 };

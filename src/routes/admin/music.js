@@ -8,7 +8,7 @@ const { notFound, conflict, badRequest } = require('../../utils/errors');
 const M = require('../../utils/music');
 
 // Audio & Background Music (Milestone 2, chunk 2.4A, contract section 7): background music tracks, the 3 featured
-// slots the app offers, and the opening jingle. Full Admin and Content Editor (content work, like News). Every change
+// slots the app offers, and the single sounds (opening jingle, onboarding loop, congrats). Full Admin and Content Editor (content work, like News). Every change
 // is audited. Uploads are multipart/form-data with the audio in the field "file".
 const router = express.Router();
 router.use(requireAdmin, requireRole('full_admin', 'content_editor'));
@@ -24,41 +24,41 @@ const titleGu = z.string().trim().max(100).transform((s) => s.normalize('NFC') |
 
 router.get('/', async (_req, res) => {
   const rows = await query('SELECT * FROM music_tracks ORDER BY featured_slot IS NULL, featured_slot, id DESC');
-  res.json({ tracks: rows.map(M.adminTrackView), jingle: M.jingleView(await M.loadJingle()), limits: M.limits() });
+  res.json({ tracks: rows.map(M.adminTrackView), ...(await M.soundViews()), limits: M.limits() });
 });
 
-// ---------- the opening jingle (before /:id) ----------
+// ---------- single sounds: /jingle, /onboarding, /congrats (before /:id) ----------
+// Same file rules as tracks. Uploading replaces the sound (the old file is removed); a failed upload keeps it.
 
-router.get('/jingle', async (_req, res) => {
-  res.json({ jingle: M.jingleView(await M.loadJingle()), limits: M.limits() });
-});
+for (const name of M.SOUND_KEYS) {
+  const s = M.SOUNDS[name];
 
-router.put('/jingle', M.uploadOne, async (req, res) => {
-  const a = await M.inspectUpload(req.file);
-  const before = await M.loadJingle();
-  const rel = await M.storeFile('jingle', a);
-  await query(
-    `INSERT INTO audio_jingle (id, file_path, file_sha256, mime_type, duration_ms, size_bytes, updated_by, updated_at)
-     VALUES (1,?,?,?,?,?,?,UTC_TIMESTAMP())
-     ON DUPLICATE KEY UPDATE file_path = VALUES(file_path), file_sha256 = VALUES(file_sha256), mime_type = VALUES(mime_type),
-       duration_ms = VALUES(duration_ms), size_bytes = VALUES(size_bytes), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
-    [rel, a.sha256, a.mime, a.durationMs, a.size, req.admin.id]);
-  if (before && before.file_path !== rel) await M.removeFile(before.file_path);
-  const after = await M.loadJingle();
-  await audit(req, before ? 'jingle.replaced' : 'jingle.uploaded', { entityType: 'jingle', entityId: 1, details: {
-    fileName: String(req.file.originalname).slice(0, 120), size: a.size, durationMs: a.durationMs, version: after.file_sha256.slice(0, 16),
-    ...(before ? { previousVersion: before.file_sha256.slice(0, 16) } : {}) } });
-  res.status(before ? 200 : 201).json({ jingle: M.jingleView(after) });
-});
+  router.get(`/${name}`, async (_req, res) => {
+    res.json({ [name]: M.soundView(await M.loadSound(name)), limits: M.limits() });
+  });
 
-router.delete('/jingle', async (req, res) => {
-  const before = await M.loadJingle();
-  if (!before) throw notFound('JINGLE_NOT_FOUND', 'No opening jingle is uploaded');
-  await query('DELETE FROM audio_jingle WHERE id = 1');
-  await M.removeFile(before.file_path);
-  await audit(req, 'jingle.removed', { entityType: 'jingle', entityId: 1, details: { version: before.file_sha256.slice(0, 16) } });
-  res.json({ deleted: true });
-});
+  router.put(`/${name}`, M.uploadOne, async (req, res) => {
+    const a = await M.inspectUpload(req.file);
+    const before = await M.loadSound(name);
+    const rel = await M.storeFile(name, a);
+    await M.saveSound(name, rel, a, req.admin.id);
+    if (before && before.file_path !== rel) await M.removeFile(before.file_path);
+    const after = await M.loadSound(name);
+    await audit(req, `${name}.${before ? 'replaced' : 'uploaded'}`, { entityType: name, entityId: s.key, details: {
+      fileName: String(req.file.originalname).slice(0, 120), size: a.size, durationMs: a.durationMs, version: after.file_sha256.slice(0, 16),
+      ...(before ? { previousVersion: before.file_sha256.slice(0, 16) } : {}) } });
+    res.status(before ? 200 : 201).json({ [name]: M.soundView(after) });
+  });
+
+  router.delete(`/${name}`, async (req, res) => {
+    const before = await M.loadSound(name);
+    if (!before) throw notFound(s.notFound, `No ${s.label} is uploaded`);
+    await M.deleteSound(name);
+    await M.removeFile(before.file_path);
+    await audit(req, `${name}.removed`, { entityType: name, entityId: s.key, details: { version: before.file_sha256.slice(0, 16) } });
+    res.json({ deleted: true });
+  });
+}
 
 // ---------- featured slots (before /:id) ----------
 
