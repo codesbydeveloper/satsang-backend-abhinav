@@ -44,7 +44,7 @@ function createApp() {
     setHeaders: (res) => res.set('Cross-Origin-Resource-Policy', 'cross-origin'),
   }));
 
-  // Uploaded media (music, jingle). File names are content hashes, so a URL never changes content: cache for a year.
+  // Uploaded media (music, jingle, Dress Up images). File names are content hashes, so a URL never changes content: cache for a year.
   app.use('/media', express.static(config.mediaDir, {
     maxAge: '365d', immutable: true, index: false, dotfiles: 'ignore', fallthrough: true, redirect: false,
     setHeaders: (res) => res.set('Cross-Origin-Resource-Policy', 'cross-origin'),
@@ -53,6 +53,7 @@ function createApp() {
   const api = express.Router();
   api.use(require('./routes/public'));
   api.use(require('./routes/home'));
+  api.use(require('./routes/dressup'));        // /dressup/idols + /profiles/:id/dressup…
   api.use('/auth', require('./routes/auth'));
   api.use('/me', require('./routes/account'));
   api.use('/profiles', require('./routes/profiles'));
@@ -72,6 +73,7 @@ function createApp() {
   api.use('/admin/news', require('./routes/admin/news'));
   api.use('/admin/feedback', require('./routes/admin/feedback'));
   api.use('/admin/music', require('./routes/admin/music'));
+  api.use('/admin/dressup', require('./routes/admin/dressup'));
   app.use('/api/v1', api);
 
   app.get('/api-docs.json', (_req, res) => res.json(openapi));

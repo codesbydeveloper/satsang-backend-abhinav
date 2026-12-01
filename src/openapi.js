@@ -36,7 +36,7 @@ module.exports = {
   },
   servers: [{ url: '/api/v1' }],
   tags: [
-    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Parent PIN' },
+    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Admin Dress Up' }, { name: 'Parent PIN' },
     { name: 'Admin Auth' }, { name: 'Admin Management' }, { name: 'Admin Users' }, { name: 'Admin Moderation' }, { name: 'Admin Audit' }, { name: 'Admin Dashboard' }, { name: 'Admin Deletion Requests' }, { name: 'Referrals' }, { name: 'Admin Referrals' }, { name: 'Export' },
   ],
   components: {
@@ -116,6 +116,23 @@ module.exports = {
       // One admin-uploaded sound (opening jingle, onboarding loop, congrats)
       Jingle: obj({ url: str(), version: str(), mimeType: str(), duration: { type: 'number' }, size: int(), updatedBy: int({ nullable: true }), updatedAt: str() }),
       MusicLimits: obj({ maxBytes: int({ example: 10485760 }), maxMb: int({ example: 10 }), extensions: { type: 'array', items: str(), example: ['mp3', 'ogg', 'm4a'] }, featuredSlots: int({ example: 3 }) }),
+      DressUpItem: obj({
+        id: int(), name: obj({ en: str(), gu: str({ nullable: true }) }), price: int({ minimum: 0, description: 'Sparks; 0 = free (owned by every profile)' }),
+        sortOrder: int(), offset: obj({ x: int(), y: int() }), placeholder: bool({ description: 'Generated placeholder art (replaced when Loyadham uploads the real image)' }),
+        image: obj({ url: str({ description: 'Transparent PNG, exactly the idol canvas size, pre-aligned: draw at (0,0) + offset. File name = SHA-256; 1-year immutable cache.' }), version: str({ description: 'Changes whenever the image changes; cache offline by id + version' }), width: int(), height: int(), size: int() }),
+        thumbnail: obj({ url: str({ description: 'Small PNG (fits inside 256×256) for the wardrobe grid' }), version: str() }),
+      }),
+      AdminDressUpItem: { allOf: [ref('DressUpItem'), obj({ idol: str(), category: str(), active: bool(), sha256: str(), ownedCount: int({ description: 'Profiles that bought it' }), createdBy: int({ nullable: true }), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
+      DressUpBase: { ...obj({ url: str(), version: str(), thumbnail: obj({ url: str(), version: str() }), placeholder: bool() }), nullable: true, description: 'null until a base image is uploaded (or the placeholders are seeded)' },
+      DressUpIdol: obj({
+        key: str({ enum: ['thakorji', 'krishna'] }), name: obj({ en: str(), gu: str({ nullable: true }) }), canvas: obj({ width: int({ example: 2048 }), height: int({ example: 2048 }) }),
+        base: ref('DressUpBase'),
+        categories: { type: 'array', description: 'In layer order: draw the base, then one item per category from the first (lowest layer) to the last', items: obj({
+          key: str({ enum: ['lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear', 'flute'] }), name: obj({ en: str(), gu: str({ nullable: true }) }), layerOrder: int(),
+          items: { type: 'array', items: ref('DressUpItem') } }) },
+      }),
+      Shangar: obj({ id: int(), idol: str({ example: 'krishna' }), items: { type: 'object', additionalProperties: int(), example: { upper_wear: 12, flute: 40 }, description: 'category key → item id' }, createdAt: str() }),
+      DressUpLimits: obj({ maxBytes: int({ example: 5242880 }), maxMb: int({ example: 5 }), thumbnailSize: int({ example: 256 }), maxOffset: int({ example: 512 }), maxPrice: int(), maxShangars: int({ example: 50 }) }),
       Feedback: obj({
         id: int(), accountId: int(), profileId: int(), username: str(), isChild: bool(), category: str({ enum: ['bug', 'idea', 'other'] }),
         message: str(), appVersion: str({ nullable: true }), device: str({ nullable: true }), status: str({ enum: ['open', 'resolved'] }),
@@ -395,6 +412,27 @@ module.exports = {
       description: 'Counts today first. Nothing to claim → 409 NOTHING_TO_CLAIM. The same transactionId again → 200 with the first result (duplicate: true). Only the playing profile (403 PROFILE_NOT_ACTIVE).',
       security: user, parameters: [idParam], requestBody: body(obj({ transactionId: str({ maxLength: 64, description: 'Unique id from the app (UUID); a retry with the same id is processed once' }) }, ['transactionId'])),
       responses: { 201: ok('Claimed', { allOf: [obj({ duplicate: bool(), claimed: int(), transactionId: str(), balance: ref('SparksBalance') }), ref('StreakView')] }), 200: ok('Already claimed with this transactionId'), ...errors(400, 401, 403, 404, 409) } }) },
+    // ---- Dress Up (Milestone 2, chunk 2.5A, contract 6.1) ----
+    '/dressup/idols': { get: op('Dress Up', 'The Dress Up catalogue: active idols → categories in layer order → active items (public)', {
+      description: 'Each item image is a transparent PNG of exactly the idol canvas size, already aligned: stack the base and one item per category in layer order at (0,0) + offset. Download each file once and cache it offline by id + version. catalogVersion changes whenever anything here changes.',
+      responses: { 200: ok('Catalogue', obj({ catalogVersion: str(), idols: { type: 'array', items: ref('DressUpIdol') } })) } }) },
+    '/profiles/{id}/dressup': { get: op('Dress Up', "A profile's owned items and saved Shangars (own profile; a parent sees each child from the parent area)", {
+      description: 'ownedItemIds = purchased + every active free item; purchasedItemIds = bought with Sparks (permanent, even if the item is later deactivated). Never pooled across a parent account.',
+      security: user, parameters: [idParam],
+      responses: { 200: ok('Dress Up state', obj({ profileId: int(), sparks: int(), ownedItemIds: { type: 'array', items: int() }, purchasedItemIds: { type: 'array', items: int() }, shangars: { type: 'array', items: ref('Shangar') }, maxShangars: int() })), ...errors(401, 403, 404) } }) },
+    '/profiles/{id}/dressup/items/{itemId}/buy': { post: op('Dress Up', "Buy an item with this profile's Sparks (ledger type purchase, reference dressup_item:<id>)", {
+      description: 'Only the playing profile (403 PROFILE_NOT_ACTIVE). Same transactionId again → 200 with the first result (duplicate: true). 409 ALREADY_OWNED (bought before, or a free item), INSUFFICIENT_SPARKS { balance, needed }, ITEM_UNAVAILABLE (inactive), TRANSACTION_ID_CONFLICT; 404 ITEM_NOT_FOUND.',
+      security: user, parameters: [idParam, { name: 'itemId', in: 'path', required: true, schema: int() }],
+      requestBody: body(obj({ transactionId: str({ maxLength: 64, description: 'Unique id from the app (UUID); a retry with the same id is processed once' }) }, ['transactionId'])),
+      responses: { 201: ok('Bought', obj({ duplicate: bool(), profileId: int(), itemId: int(), pricePaid: int(), acquiredAt: str(), transaction: obj({ id: int(), transactionId: str(), amount: int(), type: str(), status: str(), reference: str() }), balance: obj({ balance: int(), lifetimeEarned: int(), lifetimeSpent: int(), pending: int() }) })), 200: ok('Already bought with this transactionId'), ...errors(400, 401, 403, 404, 409) } }) },
+    '/profiles/{id}/dressup/shangars': { post: op('Dress Up', 'Save a look (Shangar): one idol, at most one item per category', {
+      description: 'Only the playing profile. Every item must be an active item of that idol and category (400 CATEGORY_NOT_FOUND / ITEM_CATEGORY_MISMATCH, 409 ITEM_UNAVAILABLE) and owned or free (403 ITEM_NOT_OWNED { itemIds }). At most 50 per profile (409 SHANGAR_LIMIT). 404 IDOL_NOT_FOUND.',
+      security: user, parameters: [idParam],
+      requestBody: body(obj({ idol: str({ example: 'krishna' }), items: { type: 'object', additionalProperties: int(), minProperties: 1, example: { upper_wear: 12, flute: 40 } } }, ['idol', 'items'])),
+      responses: { 201: ok('Saved', obj({ shangar: ref('Shangar') })), ...errors(400, 401, 403, 404, 409) } }) },
+    '/profiles/{id}/dressup/shangars/{shangarId}': { delete: op('Dress Up', 'Delete a saved Shangar (only the playing profile; 404 SHANGAR_NOT_FOUND)', {
+      security: user, parameters: [idParam, { name: 'shangarId', in: 'path', required: true, schema: int() }],
+      responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404) } }) },
     '/news': { get: op('Home', 'News & Updates: active items whose publish date has passed, pinned first, then newest first (public)', {
       description: 'English and Gujarati texts; gu is null when not written (show English).',
       parameters: [{ name: 'page', in: 'query', schema: int({ minimum: 1, default: 1 }) }, { name: 'pageSize', in: 'query', schema: int({ minimum: 1, maximum: 50, default: 20 }) }],
@@ -709,6 +747,41 @@ module.exports = {
       delete: op('Admin Music', 'Delete a track and its file (audited music.deleted). Not while it is in a featured slot (409 TRACK_FEATURED).', {
         security: admin, parameters: [idParam], responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404, 409) } }),
     },
+    '/admin/dressup': { get: op('Admin Dress Up', 'Every idol, category and item (inactive too) with owner counts, and the upload limits (Full Admin + Content Editor)', {
+      security: admin, responses: { 200: ok('Dress Up', obj({ idols: { type: 'array', items: { allOf: [ref('DressUpIdol'), obj({ active: bool(), categories: { type: 'array', items: obj({ key: str(), name: obj({ en: str(), gu: str({ nullable: true }) }), layerOrder: int(), items: { type: 'array', items: ref('AdminDressUpItem') } }) } })] } }, limits: ref('DressUpLimits') })), ...errors(401, 403) } }) },
+    '/admin/dressup/idols/{idol}': { patch: op('Admin Dress Up', 'Edit names / active (Full Admin + Content Editor) or the canvas size (Full Admin only); audited dressup.idol_updated', {
+      description: 'The canvas can change only while the idol has placeholder art only (409 CANVAS_LOCKED); the placeholders are redrawn at the new size.',
+      security: admin, parameters: [{ name: 'idol', in: 'path', required: true, schema: str({ enum: ['thakorji', 'krishna'] }) }], requestBody: body(obj({ nameEn: str({ maxLength: 60 }), nameGu: str({ maxLength: 60, nullable: true }), active: bool(), canvasWidth: int({ minimum: 64, maximum: 4096 }), canvasHeight: int({ minimum: 64, maximum: 4096 }) })),
+      responses: { 200: ok('Updated', obj({ idol: ref('DressUpIdol') })), ...errors(400, 401, 403, 404, 409) } }) },
+    '/admin/dressup/idols/{idol}/base': { put: op('Admin Dress Up', 'Upload or replace the base image (PNG, exactly the canvas size; transparency optional; audited dressup.base_uploaded / dressup.base_replaced)', {
+      description: '400 FILE_REQUIRED / FILE_TYPE_NOT_ALLOWED / IMAGE_INVALID / IMAGE_SIZE_MISMATCH { width, height, expected }, 413 FILE_TOO_LARGE. The old file is removed.',
+      security: admin, parameters: [{ name: 'idol', in: 'path', required: true, schema: str({ enum: ['thakorji', 'krishna'] }) }], requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary', description: 'PNG, ≤ 5 MB, exactly the idol canvas size' }) }, ['file']) } } },
+      responses: { 201: ok('Uploaded', obj({ idol: str(), base: ref('DressUpBase') })), 200: ok('Replaced'), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404) } }) },
+    '/admin/dressup/idols/{idol}/categories/order': { put: op('Admin Dress Up', 'Set the layer order: every category key of the idol exactly once, first = lowest layer (audited dressup.categories_reordered)', {
+      security: admin, parameters: [{ name: 'idol', in: 'path', required: true, schema: str({ enum: ['thakorji', 'krishna'] }) }], requestBody: body(obj({ categories: { type: 'array', items: str(), example: ['lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear'] } }, ['categories'])),
+      responses: { 200: ok('Saved', obj({ idol: str(), categories: { type: 'array', items: str() } })), ...errors(400, 401, 403, 404) } }) },
+    '/admin/dressup/idols/{idol}/categories/{category}': { patch: op('Admin Dress Up', 'Edit category names (audited dressup.category_updated)', {
+      security: admin, parameters: [{ name: 'idol', in: 'path', required: true, schema: str({ enum: ['thakorji', 'krishna'] }) }, { name: 'category', in: 'path', required: true, schema: str() }], requestBody: body(obj({ nameEn: str({ maxLength: 60 }), nameGu: str({ maxLength: 60, nullable: true }) })),
+      responses: { 200: ok('Updated', obj({ category: obj({ key: str(), name: obj({ en: str(), gu: str({ nullable: true }) }), layerOrder: int() }) })), ...errors(400, 401, 403, 404) } }) },
+    '/admin/dressup/idols/{idol}/categories/{category}/items/order': { put: op('Admin Dress Up', 'Set the item order in a category: every item id exactly once (audited dressup.items_reordered)', {
+      security: admin, parameters: [{ name: 'idol', in: 'path', required: true, schema: str({ enum: ['thakorji', 'krishna'] }) }, { name: 'category', in: 'path', required: true, schema: str() }], requestBody: body(obj({ itemIds: { type: 'array', items: int() } }, ['itemIds'])),
+      responses: { 200: ok('Saved', obj({ idol: str(), category: str(), itemIds: { type: 'array', items: int() } })), ...errors(400, 401, 403, 404) } }) },
+    '/admin/dressup/items': { post: op('Admin Dress Up', 'Add an item: transparent PNG of exactly the idol canvas size, ≤ 5 MB; a thumbnail is generated (audited dressup.item_created)', {
+      description: 'New items start inactive (active: true to publish at once). price is Full Admin only (403 ROLE_FORBIDDEN); default 0 = free. 400 IMAGE_NO_ALPHA / IMAGE_SIZE_MISMATCH / IMAGE_INVALID / FILE_TYPE_NOT_ALLOWED / FILE_REQUIRED, 413 FILE_TOO_LARGE, 404 IDOL_NOT_FOUND / CATEGORY_NOT_FOUND.',
+      security: admin, requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary', description: 'PNG, ≤ 5 MB, exactly the idol canvas size' }), idol: str({ example: 'krishna' }), category: str({ example: 'flute' }), nameEn: str({ maxLength: 80 }), nameGu: str({ maxLength: 80 }), price: int({ minimum: 0 }), sortOrder: int(), offsetX: int({ minimum: -512, maximum: 512 }), offsetY: int({ minimum: -512, maximum: 512 }), active: bool() }, ['file', 'idol', 'category', 'nameEn']) } } },
+      responses: { 201: ok('Created', obj({ item: ref('AdminDressUpItem') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404) } }) },
+    '/admin/dressup/items/{id}': {
+      get: op('Admin Dress Up', 'One item', { security: admin, parameters: [idParam], responses: { 200: ok('Item', obj({ item: ref('AdminDressUpItem') })), ...errors(401, 403, 404) } }),
+      patch: op('Admin Dress Up', 'Edit name / order / active / offset (Full Admin + Content Editor) or price (Full Admin only); audited dressup.item_updated from → to', {
+        security: admin, parameters: [idParam], requestBody: body(obj({ nameEn: str({ maxLength: 80 }), nameGu: str({ maxLength: 80, nullable: true }), price: int({ minimum: 0 }), sortOrder: int(), active: bool(), offsetX: int({ minimum: -512, maximum: 512 }), offsetY: int({ minimum: -512, maximum: 512 }) })),
+        responses: { 200: ok('Updated', obj({ item: ref('AdminDressUpItem') })), ...errors(400, 401, 403, 404) } }),
+      delete: op('Admin Dress Up', 'Delete an item and its files; if a profile owns it or a saved Shangar uses it, it is DEACTIVATED instead', {
+        description: 'Audited dressup.item_deleted or dressup.item_deactivated. Owners keep a deactivated item; the app stops offering it.',
+        security: admin, parameters: [idParam], responses: { 200: ok('Deleted or deactivated', obj({ deleted: bool(), deactivated: bool(), id: int(), ownedBy: int(), savedShangars: int() })), ...errors(401, 403, 404) } }),
+    },
+    '/admin/dressup/items/{id}/image': { put: op('Admin Dress Up', 'Replace the item PNG (same rules as adding; clears the placeholder flag; audited dressup.item_image_replaced). The old file is removed.', {
+      security: admin, parameters: [idParam], requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary', description: 'PNG, ≤ 5 MB, exactly the idol canvas size' }) }, ['file']) } } },
+      responses: { 200: ok('Replaced', obj({ item: ref('AdminDressUpItem') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404) } }) },
     '/admin/audit-log': { get: op('Admin Audit', 'Who changed what and when (Full Admin, read-only)', {
       security: admin, parameters: ['adminId', 'action', 'entityType', 'from', 'to', 'page', 'pageSize'].map((n) => ({ name: n, in: 'query', schema: str() })), responses: { 200: ok('Audit entries'), ...errors(401, 403) } }) },
   },

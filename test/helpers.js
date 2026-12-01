@@ -14,8 +14,15 @@ async function resetDb() {
   if (!/_test$/.test(require('../src/config').db.database)) throw new Error('Refusing to run tests: DB_NAME in .env.test must end with _test');
   await flushLoginAlerts();   // background login alerts from the previous test must not land in this one
   await query('SET FOREIGN_KEY_CHECKS = 0');
-  for (const t of ['music_tracks', 'audio_jingle', 'audio_sounds', 'daily_spins', 'spin_segments', 'profile_streaks', 'streak_bonus_amounts', 'news', 'feedback', 'sparks_transactions', 'profile_sparks', 'profile_sparks_rewards', 'referrals', 'explore_import_items', 'explore_imports', 'account_deletion_requests', 'audit_log', 'admin_login_codes', 'admin_trusted_devices', 'admin_refresh_tokens', 'profile_activity_minutes', 'profile_daily_activity', 'refresh_tokens', 'email_codes', 'signup_bonuses', 'profiles', 'accounts', 'admins']) await query(`TRUNCATE TABLE ${t}`);
+  for (const t of ['profile_shangar_items', 'profile_shangars', 'profile_dressup_items', 'dressup_items', 'music_tracks', 'audio_jingle', 'audio_sounds', 'daily_spins', 'spin_segments', 'profile_streaks', 'streak_bonus_amounts', 'news', 'feedback', 'sparks_transactions', 'profile_sparks', 'profile_sparks_rewards', 'referrals', 'explore_import_items', 'explore_imports', 'account_deletion_requests', 'audit_log', 'admin_login_codes', 'admin_trusted_devices', 'admin_refresh_tokens', 'profile_activity_minutes', 'profile_daily_activity', 'refresh_tokens', 'email_codes', 'signup_bonuses', 'profiles', 'accounts', 'admins']) await query(`TRUNCATE TABLE ${t}`);
   await query('SET FOREIGN_KEY_CHECKS = 1');
+  // Dress Up idols and categories are seeded by migration 024: put them back as seeded
+  await query(`UPDATE dressup_idols SET name_en = CASE idol_key WHEN 'thakorji' THEN 'Thakorji' ELSE 'Krishna' END, canvas_width = 2048, canvas_height = 2048,
+    base_path = NULL, base_sha256 = NULL, base_thumb_path = NULL, base_is_placeholder = 0, is_active = 1, updated_by = NULL, updated_at = NULL`);
+  await query(`UPDATE dressup_categories SET name_gu = NULL, updated_by = NULL, updated_at = NULL, layer_order = CASE category_key WHEN 'lower_wear' THEN 1
+    WHEN 'upper_wear' THEN 2 WHEN 'shoes' THEN 3 WHEN 'bracelets' THEN 4 WHEN 'earrings' THEN 5 WHEN 'accessories' THEN 6 WHEN 'headwear' THEN 7 ELSE 8 END,
+    name_en = CASE category_key WHEN 'lower_wear' THEN 'Lower Wear' WHEN 'upper_wear' THEN 'Upper Wear' WHEN 'shoes' THEN 'Shoes' WHEN 'bracelets' THEN 'Bracelets'
+    WHEN 'earrings' THEN 'Earrings' WHEN 'accessories' THEN 'Accessories' WHEN 'headwear' THEN 'Headwear' ELSE 'Flute' END`);
   await query("UPDATE app_settings SET value = CASE setting_key WHEN 'referral_new_user_sparks' THEN '25' WHEN 'referral_referrer_sparks' THEN '50' WHEN 'referral_window_hours' THEN '48' ELSE NULL END, updated_by = NULL");
   await query("DELETE FROM app_settings WHERE setting_key = 'donate_url'");
   await query('UPDATE sparks_reward_config SET sparks = default_sparks, is_default = 1, updated_by = NULL, updated_at = NULL');

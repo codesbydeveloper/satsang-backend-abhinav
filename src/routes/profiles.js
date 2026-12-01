@@ -24,11 +24,8 @@ const router = express.Router();
 router.use(requireAuth);
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
-async function ownedProfile(req) {
-  const p = (await query('SELECT * FROM profiles WHERE id = ? AND account_id = ?', [req.validated.params.id, req.account.id]))[0];
-  if (!p) throw notFound('PROFILE_NOT_FOUND', 'Profile not found');
-  return p;
-}
+const access = require('../utils/profileAccess');
+const ownedProfile = (req) => access.ownedProfile(req, req.validated.params.id);
 
 router.get('/', async (req, res) => {
   const profiles = await loadProfiles(req.account.id);
@@ -142,13 +139,7 @@ router.put('/:id/student-status', validate(idParam, 'params'), validate(studentS
  * sees each child from the parent area; a child's session sees only that child (a sibling → 403
  * PARENT_MODE_REQUIRED). Another account's profile → 404. Read only: Sparks change only through the server's ledger.
  */
-async function sparksProfile(req) {
-  const p = await ownedProfile(req);
-  if (req.account.account_type === 'parent' && req.profileId && req.profileId !== p.id) {
-    throw forbidden('PARENT_MODE_REQUIRED', "Switch to the parent area to see another profile's Sparks");
-  }
-  return p;
-}
+const sparksProfile = (req) => access.viewableProfile(req, req.validated.params.id);
 
 router.get('/:id/sparks', validate(idParam, 'params'), async (req, res) => {
   const p = await sparksProfile(req);
@@ -169,11 +160,7 @@ router.get('/:id/sparks/history', validate(idParam, 'params'), validate(historyQ
 // ---- Home tab (Milestone 2, chunk 2.3A, contract 6.7 + 8.3): Daily Spark Spin + Streak Bonus ----
 // Reading follows the Sparks rules above. Spinning, checking in and claiming are for the profile that is PLAYING on
 // this device (the session's active profile): a parent in the parent area cannot spin or keep a streak for a child.
-async function playingProfile(req) {
-  const p = await ownedProfile(req);
-  if (req.profileId !== p.id) throw forbidden('PROFILE_NOT_ACTIVE', 'Only the profile that is playing on this device can do this');
-  return p;
-}
+const playingProfile = (req) => access.playingProfile(req, req.validated.params.id);
 const txBody = z.object({ transactionId: z.string().trim().min(1).max(64) });
 
 // { available, nextAvailableAt, lastSpinAt, segments }: available 24 h after the last successful spin (rolling).

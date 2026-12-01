@@ -169,7 +169,7 @@ async function soundConfig() {
 const limits = () => ({ maxBytes: MAX_BYTES(), maxMb: config.musicMaxMb, extensions: EXTENSIONS, featuredSlots: FEATURED_SLOTS });
 
 module.exports = {
-  FEATURED_SLOTS, FORMATS, EXTENSIONS, uploadOne, inspectUpload, storeFile, removeFile, trackView, adminTrackView,
+  FEATURED_SLOTS, FORMATS, EXTENSIONS, uploadOne, inspectUpload, storeFile, removeFile, fileUrl, trackView, adminTrackView,
   featuredTracks, SOUNDS, SOUND_KEYS, loadSound, saveSound, deleteSound, soundView, soundViews, soundConfig,
   loadJingle, jingleView, limits,
 };
