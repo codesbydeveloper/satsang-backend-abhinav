@@ -213,6 +213,10 @@ router.patch('/items/:id', validate(idParam, 'params'), validate(atLeastOne(z.ob
   const b = req.body;
   if (b.price !== undefined) fullOnly(req, 'prices');
   const before = await loadItem(req.validated.params.id);
+  // A free item is owned by every profile: giving it a price would take it away from players → create a new item instead
+  if (b.price !== undefined && b.price > 0 && Number(before.price) === 0) {
+    throw conflict('FREE_ITEM_PRICE_LOCKED', 'A free item cannot be given a price (every profile already owns it): add a new item with the price instead');
+  }
   const cols = { nameEn: 'name_en', nameGu: 'name_gu', price: 'price', sortOrder: 'sort_order', active: 'is_active', offsetX: 'offset_x', offsetY: 'offset_y' };
   const keys = Object.keys(b);
   const val = (k) => (k === 'active' ? (b[k] ? 1 : 0) : b[k]);

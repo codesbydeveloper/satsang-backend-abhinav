@@ -118,6 +118,8 @@ curl -s -X PATCH http://localhost:3000/api/v1/admin/dressup/items/<itemId> -H "A
   -H "Content-Type: application/json" -d '{"nameEn":"Gold Mukut","price":80,"sortOrder":2,"active":true,"offsetX":-6,"offsetY":4}'
 ```
 Expected 200 `{ item }`; audit `dressup.item_updated` with `from → to` of what changed. `price` is Full Admin only.
+- A **free** item (price 0) cannot be given a price: **409 `FREE_ITEM_PRICE_LOCKED`** (every profile already owns it).
+  Add a new item with the price instead. A paid item can get any new price, including 0 (it then stays free).
 
 ## 10. Admin: delete an item
 ```bash

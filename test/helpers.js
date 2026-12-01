@@ -19,7 +19,8 @@ async function resetDb() {
   // Dress Up idols and categories are seeded by migration 024: put them back as seeded
   await query(`UPDATE dressup_idols SET name_en = CASE idol_key WHEN 'thakorji' THEN 'Thakorji' ELSE 'Krishna' END, canvas_width = 2048, canvas_height = 2048,
     base_path = NULL, base_sha256 = NULL, base_thumb_path = NULL, base_is_placeholder = 0, is_active = 1, updated_by = NULL, updated_at = NULL`);
-  await query(`UPDATE dressup_categories SET name_gu = NULL, updated_by = NULL, updated_at = NULL, layer_order = CASE category_key WHEN 'lower_wear' THEN 1
+  await query(`UPDATE dressup_categories SET name_gu = CASE category_key WHEN 'upper_wear' THEN 'વાઘા' WHEN 'lower_wear' THEN 'નીચેના વાઘા' WHEN 'shoes' THEN 'મોજડી'
+    WHEN 'earrings' THEN 'કુંડળ' WHEN 'bracelets' THEN 'કડાં' WHEN 'headwear' THEN 'મુગટ / પાઘ' WHEN 'accessories' THEN 'આભૂષણ' ELSE 'વાંસળી' END, updated_by = NULL, updated_at = NULL, layer_order = CASE category_key WHEN 'lower_wear' THEN 1
     WHEN 'upper_wear' THEN 2 WHEN 'shoes' THEN 3 WHEN 'bracelets' THEN 4 WHEN 'earrings' THEN 5 WHEN 'accessories' THEN 6 WHEN 'headwear' THEN 7 ELSE 8 END,
     name_en = CASE category_key WHEN 'lower_wear' THEN 'Lower Wear' WHEN 'upper_wear' THEN 'Upper Wear' WHEN 'shoes' THEN 'Shoes' WHEN 'bracelets' THEN 'Bracelets'
     WHEN 'earrings' THEN 'Earrings' WHEN 'accessories' THEN 'Accessories' WHEN 'headwear' THEN 'Headwear' ELSE 'Flute' END`);

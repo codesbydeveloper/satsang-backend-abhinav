@@ -63,6 +63,12 @@ test('migration: two idols, fixed layer order (+ flute for Krishna), no items un
   assert.deepEqual(k.categories.map((c) => c.key), ['lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear', 'flute']);
   assert.deepEqual(k.categories.map((c) => c.layerOrder), [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.deepEqual(k.name, { en: 'Krishna', gu: 'કૃષ્ણ' });
+  // Gujarati category names (migration 025, pending client review)
+  assert.deepEqual(Object.fromEntries(k.categories.map((c) => [c.key, c.name.gu])), {
+    lower_wear: 'નીચેના વાઘા', upper_wear: 'વાઘા', shoes: 'મોજડી', bracelets: 'કડાં', earrings: 'કુંડળ',
+    accessories: 'આભૂષણ', headwear: 'મુગટ / પાઘ', flute: 'વાંસળી',
+  });
+  assert.deepEqual(t.categories.find((c) => c.key === 'upper_wear').name, { en: 'Upper Wear', gu: 'વાઘા' });
   assert.ok(r.body.idols.every((i) => i.categories.every((c) => c.items.length === 0)));
   assert.match(r.body.catalogVersion, /^[0-9a-f]{16}$/);
 });
@@ -335,18 +341,25 @@ test('admin upload: PNG with alpha at exactly the canvas size, ≤ 5 MB; thumbna
   // inactive: not in the app yet
   assert.equal(itemsOf((await api().get('/api/v1/dressup/idols')).body, 'thakorji', 'headwear').length, 0);
 
-  // price (Full Admin) + activate (either role)
+  // price is Full Admin only; this item was created free, so it stays free (409 FREE_ITEM_PRICE_LOCKED)
   assert.equal((await api().patch(`/api/v1/admin/dressup/items/${it.id}`).set(ed).send({ price: 25 })).status, 403);
   const full = await admin();
-  const p = await api().patch(`/api/v1/admin/dressup/items/${it.id}`).set(full).send({ price: 25 });
+  const locked = await api().patch(`/api/v1/admin/dressup/items/${it.id}`).set(full).send({ price: 25 });
+  assert.equal(locked.status, 409);
+  assert.equal(locked.body.error.code, 'FREE_ITEM_PRICE_LOCKED');
+  // a paid item: the Full Admin sets the price at creation and may change it later
+  const paid = await createItem(full, await png(SMALL, SMALL), { ...fields, nameEn: 'Pagh', price: 15 });
+  assert.equal(paid.status, 201);
+  const p = await api().patch(`/api/v1/admin/dressup/items/${paid.body.item.id}`).set(full).send({ price: 25 });
   assert.equal(p.status, 200);
   assert.equal(p.body.item.price, 25);
+  // activate (either role)
   assert.equal((await api().patch(`/api/v1/admin/dressup/items/${it.id}`).set(ed).send({ active: true, nameEn: 'Gold Mukut' })).status, 200);
   const updates = await auditRows('dressup.item_updated');
-  assert.deepEqual(details(updates[0]), { price: { from: 0, to: 25 } });
+  assert.deepEqual(details(updates[0]), { price: { from: 15, to: 25 } });
   assert.deepEqual(details(updates[1]), { nameEn: { from: 'Mukut', to: 'Gold Mukut' }, active: { from: false, to: true } });
   const live = itemsOf((await api().get('/api/v1/dressup/idols')).body, 'thakorji', 'headwear');
-  assert.deepEqual(live.map((x) => [x.id, x.price, x.name.en]), [[it.id, 25, 'Gold Mukut']]);
+  assert.deepEqual(live.map((x) => [x.id, x.price, x.name.en]), [[it.id, 0, 'Gold Mukut']]);
 
   // base image: canvas size required, transparency optional; replaced → old file removed
   const b1 = await api().put('/api/v1/admin/dressup/idols/thakorji/base').set(ed).attach('file', await png(SMALL, SMALL, { alpha: false }), { filename: 'base.png', contentType: 'image/png' });
@@ -425,13 +438,44 @@ test('admin order: categories (layer order) and items inside a category; invalid
   assert.equal((await auditRows('dressup.items_reordered')).length, 1);
 
   // category names (Gujarati supplied later by Loyadham)
-  const n = await api().patch('/api/v1/admin/dressup/idols/thakorji/categories/shoes').set(ed).send({ nameGu: 'મોજડી' });
+  const n = await api().patch('/api/v1/admin/dressup/idols/thakorji/categories/shoes').set(ed).send({ nameGu: 'પગરખાં' });
   assert.equal(n.status, 200);
-  assert.deepEqual(n.body.category.name, { en: 'Shoes', gu: 'મોજડી' });
+  assert.deepEqual(n.body.category.name, { en: 'Shoes', gu: 'પગરખાં' });
+  assert.deepEqual(details((await auditRows('dressup.category_updated'))[0]), { nameGu: { from: 'મોજડી', to: 'પગરખાં' } });
 
   // a deactivated idol disappears from the app
   await api().patch('/api/v1/admin/dressup/idols/thakorji').set(ed).send({ active: false });
   assert.deepEqual((await api().get('/api/v1/dressup/idols')).body.idols.map((i) => i.key), ['krishna']);
   // the admin area needs an admin token
   assert.equal((await api().get('/api/v1/admin/dressup')).status, 401);
+});
+
+test('price lock: a free item cannot be given a price (409 FREE_ITEM_PRICE_LOCKED); paid prices change freely', async () => {
+  const cat = await seeded();
+  const full = await admin();
+  const free = itemByPrice(cat, 'krishna', 'earrings', 0);
+  const paid = itemByPrice(cat, 'krishna', 'earrings', 40);
+
+  const lock = await api().patch(`/api/v1/admin/dressup/items/${free.id}`).set(full).send({ price: 10 });
+  assert.equal(lock.status, 409);
+  assert.equal(lock.body.error.code, 'FREE_ITEM_PRICE_LOCKED');
+  assert.equal(Number((await h.query('SELECT price FROM dressup_items WHERE id = ?', [free.id]))[0].price), 0);
+  assert.equal((await auditRows('dressup.item_updated')).length, 0);
+  // other edits of a free item, and "price: 0" again, are fine
+  assert.equal((await api().patch(`/api/v1/admin/dressup/items/${free.id}`).set(full).send({ price: 0, nameEn: 'Kundal' })).status, 200);
+
+  // a paid item: any new price, including free
+  const up = await api().patch(`/api/v1/admin/dressup/items/${paid.id}`).set(full).send({ price: 55 });
+  assert.equal(up.status, 200);
+  assert.equal(up.body.item.price, 55);
+  const down = await api().patch(`/api/v1/admin/dressup/items/${paid.id}`).set(full).send({ price: 0 });
+  assert.equal(down.body.item.price, 0);
+  // …and once free it is locked too
+  assert.equal((await api().patch(`/api/v1/admin/dressup/items/${paid.id}`).set(full).send({ price: 40 })).body.error.code, 'FREE_ITEM_PRICE_LOCKED');
+
+  // a new item created free (Content Editor) is locked as well: a Full Admin sets the price at creation instead
+  await smallCanvas();
+  const created = await createItem(full, await png(SMALL, SMALL), { idol: 'krishna', category: 'flute', nameEn: 'Silver Flute', price: 70 });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.item.price, 70);
 });

@@ -773,6 +773,7 @@ module.exports = {
     '/admin/dressup/items/{id}': {
       get: op('Admin Dress Up', 'One item', { security: admin, parameters: [idParam], responses: { 200: ok('Item', obj({ item: ref('AdminDressUpItem') })), ...errors(401, 403, 404) } }),
       patch: op('Admin Dress Up', 'Edit name / order / active / offset (Full Admin + Content Editor) or price (Full Admin only); audited dressup.item_updated from → to', {
+        description: 'A free item (price 0) is owned by every profile, so it cannot be given a price: 409 FREE_ITEM_PRICE_LOCKED (add a new item with the price instead). A paid item can get any new price, including 0.',
         security: admin, parameters: [idParam], requestBody: body(obj({ nameEn: str({ maxLength: 80 }), nameGu: str({ maxLength: 80, nullable: true }), price: int({ minimum: 0 }), sortOrder: int(), active: bool(), offsetX: int({ minimum: -512, maximum: 512 }), offsetY: int({ minimum: -512, maximum: 512 }) })),
         responses: { 200: ok('Updated', obj({ item: ref('AdminDressUpItem') })), ...errors(400, 401, 403, 404) } }),
       delete: op('Admin Dress Up', 'Delete an item and its files; if a profile owns it or a saved Shangar uses it, it is DEACTIVATED instead', {
