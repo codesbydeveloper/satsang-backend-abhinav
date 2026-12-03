@@ -401,6 +401,9 @@ module.exports = {
         security: user, parameters: [idParam], requestBody: body(obj({ transactionId: str({ maxLength: 64, description: 'Unique id from the app (UUID); a retry with the same id is processed once' }) }, ['transactionId'])),
         responses: { 201: ok('Spun', ref('SpinResult')), 200: ok('Already spun with this transactionId', ref('SpinResult')), ...errors(400, 401, 403, 404, 409) } }),
     },
+    '/spin/winners/today': { get: op('Home', "Daily Spin: today's top winners (usernames only, public)", {
+      description: 'Usernames of the profiles whose Daily Spin today (game day America/New_York, DST-aware, same as streaks) landed on the highest reward of the current wheel (topReward), newest first, each profile once, at most 5. Usernames only: never ids, names, ages, avatars or emails. Leaves out deleted profiles, accounts with a pending deletion request and usernames that fail the blocked-words check. No login needed (Explore mode too). Cached 60 s (Cache-Control: public, max-age=60); rate limited per IP. When switched off (SPIN_WINNERS_ENABLED / Admin Panel toggle) winners is [].',
+      responses: { 200: ok('Winners', obj({ topReward: int(), winners: { type: 'array', maxItems: 5, items: str({ description: 'username' }) } })), ...errors(429) } }) },
     '/profiles/{id}/streak': { get: op('Home', 'Streak Bonus of one profile: currentStreak, unclaimed, lastActiveDay (America/New_York game days)', {
       description: 'Read only. A streak whose last counted day is before yesterday is broken: it reads 0 / 0 and the unclaimed bonus is lost. Same access rules as GET /profiles/{id}/sparks.',
       security: user, parameters: [idParam], responses: { 200: ok('Streak', ref('StreakView')), ...errors(401, 403, 404) } }) },
@@ -668,10 +671,16 @@ module.exports = {
     },
     '/admin/home/spin-segments': {
       get: op('Admin Home', 'Daily Spin wheel with weights and chance % (Full Admin). Built-in defaults to be confirmed by Loyadham (isDefault).', {
-        security: admin, responses: { 200: ok('Wheel', obj({ isDefault: bool(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }), note: str(), segments: { type: 'array', items: obj({ index: int(), label: str({ nullable: true }), sparks: int(), weight: int(), chancePercent: { type: 'number' } }) } })), ...errors(401, 403) } }),
+        security: admin, responses: { 200: ok('Wheel', obj({ isDefault: bool(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }), note: str(), winnersEnabled: { type: 'boolean', description: "Today's top winners shown in the app (see /admin/home/spin-winners)" }, segments: { type: 'array', items: obj({ index: int(), label: str({ nullable: true }), sparks: int(), weight: int(), chancePercent: { type: 'number' } }) } })), ...errors(401, 403) } }),
       put: op('Admin Home', 'Replace the wheel: 2–12 segments in order (Full Admin, audited spin.segments_changed with from → to)', {
         security: admin, requestBody: body(obj({ segments: { type: 'array', minItems: 2, maxItems: 12, items: obj({ label: str({ maxLength: 40 }), sparks: int({ minimum: 1, maximum: 10000 }), weight: int({ minimum: 1, maximum: 1000 }) }, ['sparks', 'weight']) } }, ['segments'])),
         responses: { 200: ok('Saved'), ...errors(400, 401, 403) } }),
+    },
+    '/admin/home/spin-winners': {
+      get: op('Admin Home', "Daily Spin settings: is today's top winners list (usernames only) shown in the app? (Full Admin)", {
+        security: admin, responses: { 200: ok('Setting', obj({ enabled: bool(), isDefault: bool(), defaultEnabled: { type: 'boolean', description: 'SPIN_WINNERS_ENABLED setting' }, updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })), ...errors(401, 403) } }),
+      put: op('Admin Home', "Switch today's top winners on or off (Full Admin, audited spin.winners_toggled with from → to). Off → GET /spin/winners/today returns winners: [].", {
+        security: admin, requestBody: body(obj({ enabled: bool() }, ['enabled'])), responses: { 200: ok('Saved'), ...errors(400, 401, 403) } }),
     },
     '/admin/home/streak-bonus': {
       get: op('Admin Home', 'Streak Bonus amounts per streak day (Full Admin). Built-in defaults to be confirmed by Loyadham.', {

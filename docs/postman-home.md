@@ -135,3 +135,23 @@ curl -s -X PATCH http://localhost:3000/api/v1/admin/feedback/<id> -H "Authorizat
 - The list shows the username, never the email or DOB, and `openCount` for a badge.
 - `q` matches the message or the username, and `#12` finds feedback 12.
 - Audit: `feedback.resolved` / `feedback.reopened`.
+
+## 7. Daily Spin: today's top winners (usernames only)
+Public, no token (works in Explore mode):
+```bash
+curl -s http://localhost:3000/api/v1/spin/winners/today
+```
+Expected: `{ "topReward": 100, "winners": ["ravi_k", ...] }`: usernames of profiles whose spin **today** (America/New_York
+game day) landed on the wheel's highest reward, newest first, each profile once, at most 5. Nothing else about a
+profile is sent.
+- Cached for 60 s: a new win can take up to a minute to appear. Rate limited (30 per minute per IP → 429).
+- Left out: deleted profiles, accounts with a pending deletion request, usernames that fail the blocked-words list.
+- To test by hand: `UPDATE daily_spins SET sparks = 100 WHERE profile_id = <profileId>;` then wait a minute.
+
+Switch it on/off (Full Admin; default from `SPIN_WINNERS_ENABLED`, true):
+```bash
+curl -s http://localhost:3000/api/v1/admin/home/spin-winners -H "Authorization: Bearer <adminToken>"
+curl -s -X PUT http://localhost:3000/api/v1/admin/home/spin-winners -H "Authorization: Bearer <adminToken>" -H "Content-Type: application/json" -d '{ "enabled": false }'
+```
+- Off → `winners: []` at once. `GET /admin/home/spin-segments` also shows `winnersEnabled`.
+- Audit: `spin.winners_toggled { from, to }`. A Content Editor gets 403.

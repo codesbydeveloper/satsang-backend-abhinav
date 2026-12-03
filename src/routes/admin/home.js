@@ -8,6 +8,7 @@ const { writeText } = require('../../utils/appSettings');
 const { donateUrl } = require('../../utils/home');
 const dailySpin = require('../../services/dailySpin');
 const streak = require('../../services/streak');
+const spinWinners = require('../../services/spinWinners');
 
 // Home tab settings (Milestone 2, chunk 2.3A): Daily Spin wheel, Streak Bonus amounts, Donate URL. Full Admin only;
 // every change is audited with from → to. Built-in defaults are placeholders to be confirmed by Loyadham.
@@ -23,7 +24,17 @@ function segmentsView(s) {
 }
 
 router.get('/spin-segments', async (_req, res) => {
-  res.json(segmentsView(await dailySpin.getSegments()));
+  res.json({ ...segmentsView(await dailySpin.getSegments()), winnersEnabled: (await spinWinners.getSetting()).enabled });
+});
+
+// Daily Spin settings: show "today's top winners" (usernames only) in the app. Off → GET /spin/winners/today is [].
+router.get('/spin-winners', async (_req, res) => {
+  res.json(await spinWinners.getSetting());
+});
+router.put('/spin-winners', validate(z.object({ enabled: z.boolean() })), async (req, res) => {
+  const { from, to } = await spinWinners.setEnabled(req.body.enabled, req.admin.id);
+  if (from !== to) await audit(req, 'spin.winners_toggled', { entityType: 'app_settings', entityId: spinWinners.SETTING_KEY, details: { from, to } });
+  res.json(await spinWinners.getSetting());
 });
 
 // Replaces the whole wheel (2–12 segments, in wheel order). Spins already made keep what they won.
@@ -37,7 +48,8 @@ const segmentsSchema = z.object({
 router.put('/spin-segments', validate(segmentsSchema), async (req, res) => {
   const { from, to } = await dailySpin.setSegments(req.body.segments, req.admin.id);
   if (!same(from, to)) await audit(req, 'spin.segments_changed', { entityType: 'spin_segments', details: { from, to } });
-  res.json(segmentsView(await dailySpin.getSegments()));
+  spinWinners.clearCache();   // the top reward may have changed
+  res.json({ ...segmentsView(await dailySpin.getSegments()), winnersEnabled: (await spinWinners.getSetting()).enabled });
 });
 
 router.get('/streak-bonus', async (_req, res) => {

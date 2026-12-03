@@ -49,6 +49,9 @@ const config = {
   // Home tab Donate button: Loyadham's official donation page ("" = the app hides the button). A Full Admin can
   // change it in the Admin Panel (app_settings donate_url overrides this default).
   donateUrl: (process.env.DONATE_URL || '').trim(),
+  // Daily Spin "today's top winners" (usernames only) on the Home tab. A Full Admin's toggle (app_settings
+  // spin_winners_enabled) overrides this default.
+  spinWinnersEnabled: bool(process.env.SPIN_WINNERS_ENABLED, true),
   // Uploaded media (background music, opening jingle): folder on this server, served at /media. Tests use their own.
   mediaDir: path.resolve(process.env.MEDIA_DIR || path.join(__dirname, '..', process.env.NODE_ENV === 'test' ? 'tmp/test-media' : 'media')),
   // Largest music / jingle upload in MB.

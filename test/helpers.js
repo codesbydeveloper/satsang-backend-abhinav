@@ -25,7 +25,8 @@ async function resetDb() {
     name_en = CASE category_key WHEN 'lower_wear' THEN 'Lower Wear' WHEN 'upper_wear' THEN 'Upper Wear' WHEN 'shoes' THEN 'Shoes' WHEN 'bracelets' THEN 'Bracelets'
     WHEN 'earrings' THEN 'Earrings' WHEN 'accessories' THEN 'Accessories' WHEN 'headwear' THEN 'Headwear' ELSE 'Flute' END`);
   await query("UPDATE app_settings SET value = CASE setting_key WHEN 'referral_new_user_sparks' THEN '25' WHEN 'referral_referrer_sparks' THEN '50' WHEN 'referral_window_hours' THEN '48' ELSE NULL END, updated_by = NULL");
-  await query("DELETE FROM app_settings WHERE setting_key = 'donate_url'");
+  await query("DELETE FROM app_settings WHERE setting_key IN ('donate_url', 'spin_winners_enabled')");
+  require('../src/services/spinWinners').clearCache();
   await query('UPDATE sparks_reward_config SET sparks = default_sparks, is_default = 1, updated_by = NULL, updated_at = NULL');
   // uploaded test media (default tmp/test-media); never a folder that does not look like a test folder
   const { mediaDir } = require('../src/config');

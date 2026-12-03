@@ -3,7 +3,8 @@ const { z } = require('zod');
 const { query } = require('../db');
 const validate = require('../middleware/validate');
 const { requireAuth } = require('../middleware/auth');
-const { feedbackLimiter } = require('../middleware/rateLimit');
+const { feedbackLimiter, spinWinnersLimiter } = require('../middleware/rateLimit');
+const spinWinners = require('../services/spinWinners');
 const { forbidden, notFound, tooMany } = require('../utils/errors');
 const { newsView, FEEDBACK_CATEGORIES, FEEDBACK_PER_HOUR, FEEDBACK_PER_DAY } = require('../utils/home');
 
@@ -22,6 +23,13 @@ router.get('/news', validate(z.object({
   const rows = await query(`SELECT * FROM news WHERE ${where} ORDER BY is_pinned DESC, publish_at DESC, id DESC LIMIT ? OFFSET ?`,
     [pageSize, (page - 1) * pageSize]);
   res.json({ page, pageSize, total, items: rows.map((r) => newsView(r)) });
+});
+
+// Daily Spin: today's top winners (game day America/New_York). Usernames only, never ids or anything else. Public
+// (Explore mode too), rate limited per IP, cached 60 s on the server and in the client. Off → winners: [].
+router.get('/spin/winners/today', spinWinnersLimiter, async (_req, res) => {
+  res.set('Cache-Control', `public, max-age=${spinWinners.CACHE_MS / 1000}`);
+  res.json(await spinWinners.today());
 });
 
 // Feedback from a playable profile: the own profile (independent account), or a child (parent area, or that child's

@@ -18,5 +18,6 @@ module.exports = {
   adminInviteLimiter: make(15 * 60 * 1000, 20),   // public invite check / accept-invite (per IP)
   feedbackLimiter: make(60 * 60 * 1000, 20, 'FEEDBACK_RATE_LIMITED'),   // POST /feedback (per IP; the account limit is in the route)
   sheetExportLimiter: make(60 * 60 * 1000, 30),   // GET /export/sheet (Google Sheet sync, per IP)
+  spinWinnersLimiter: make(60 * 1000, 30),        // GET /spin/winners/today (public, per IP; the answer is cached 60 s)
   generalLimiter: make(60 * 1000, 300),
 };
