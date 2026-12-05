@@ -34,15 +34,27 @@ router.post('/profiles/:id/dressup/items/:itemId/buy', requireAuth,
     res.status(r.duplicate ? 200 : 201).json(r);
   });
 
+// Optional player-chosen name: trimmed, at most 40 characters, no control characters; '' or null = unnamed.
+// Blocked words are checked by the service (400 SHANGAR_NAME_BLOCKED).
+const shangarName = z.string().trim().max(40).refine((s) => !/\p{Cc}/u.test(s), 'No control characters').nullable();
 const shangarBody = z.object({
+  name: shangarName.optional(),
   idol: z.string().trim().min(1).max(20),
   items: z.record(z.string().trim().min(1).max(30), z.number().int().positive())
     .refine((o) => Object.keys(o).length > 0, 'Choose at least one item'),
 });
 router.post('/profiles/:id/dressup/shangars', requireAuth, validate(idParam, 'params'), validate(shangarBody), async (req, res) => {
   const p = await playingProfile(req, pid(req));
-  res.status(201).json({ shangar: await svc.saveShangar(Number(p.id), req.body.idol, req.body.items) });
+  res.status(201).json({ shangar: await svc.saveShangar(Number(p.id), req.body.idol, req.body.items, req.body.name ?? null) });
 });
+
+// Rename (only the playing profile): { name } — null or '' clears it. 404 SHANGAR_NOT_FOUND for another profile's look.
+router.patch('/profiles/:id/dressup/shangars/:shangarId', requireAuth,
+  validate(idParam.extend({ shangarId: z.coerce.number().int().positive() }), 'params'),
+  validate(z.object({ name: shangarName })), async (req, res) => {
+    const p = await playingProfile(req, pid(req));
+    res.json({ shangar: await svc.renameShangar(Number(p.id), req.validated.params.shangarId, req.body.name) });
+  });
 
 router.delete('/profiles/:id/dressup/shangars/:shangarId', requireAuth,
   validate(idParam.extend({ shangarId: z.coerce.number().int().positive() }), 'params'), async (req, res) => {

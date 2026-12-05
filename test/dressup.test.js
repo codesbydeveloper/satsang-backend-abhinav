@@ -479,3 +479,63 @@ test('price lock: a free item cannot be given a price (409 FREE_ITEM_PRICE_LOCKE
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.equal(created.body.item.price, 70);
 });
+
+test('shangar names: optional on save (trimmed, ≤ 40, blocked words → 400), returned in GET, PATCH renames own only', async () => {
+  const cat = await seeded();
+  const a = await adult();
+  const freeUpper = itemByPrice(cat, 'krishna', 'upper_wear', 0);
+  const post = (body) => api().post(`/api/v1/profiles/${a.profileId}/dressup/shangars`).set(a.auth).send(body);
+  const patch = (id, body, who = a) => api().patch(`/api/v1/profiles/${who.profileId}/dressup/shangars/${id}`).set(who.auth).send(body);
+  const list = async () => (await api().get(`/api/v1/profiles/${a.profileId}/dressup`).set(a.auth)).body.shangars;
+
+  const unnamed = await save(a.auth, a.profileId, 'krishna', { upper_wear: freeUpper.id });
+  assert.equal(unnamed.status, 201);
+  assert.equal(unnamed.body.shangar.name, null, 'name is optional');
+  const named = await post({ idol: 'krishna', items: { upper_wear: freeUpper.id }, name: '  Janmashtami look  ' });
+  assert.equal(named.status, 201, JSON.stringify(named.body));
+  assert.equal(named.body.shangar.name, 'Janmashtami look', 'trimmed');
+  const gu = await post({ idol: 'krishna', items: { upper_wear: freeUpper.id }, name: 'જન્માષ્ટમી શણગાર' });
+  assert.equal(gu.body.shangar.name, 'જન્માષ્ટમી શણગાર');
+  const blank = await post({ idol: 'krishna', items: { upper_wear: freeUpper.id }, name: '   ' });
+  assert.equal(blank.body.shangar.name, null, 'blank → unnamed');
+
+  assert.equal((await post({ idol: 'krishna', items: { upper_wear: freeUpper.id }, name: 'x'.repeat(40) })).status, 201);
+  const long = await post({ idol: 'krishna', items: { upper_wear: freeUpper.id }, name: 'x'.repeat(41) });
+  assert.equal(long.status, 400);
+  assert.equal(long.body.error.code, 'VALIDATION_ERROR');
+  assert.equal((await post({ idol: 'krishna', items: { upper_wear: freeUpper.id }, name: 42 })).status, 400);
+  assert.equal((await post({ idol: 'krishna', items: { upper_wear: freeUpper.id }, name: 'a\u0000b' })).status, 400);
+
+  await h.query("INSERT INTO blocked_words (word, kind) VALUES ('kaboom', 'blocked'), ('shangarreserved', 'reserved')");
+  try {
+    const bad = await post({ idol: 'krishna', items: { upper_wear: freeUpper.id }, name: 'My K4-BOOM look' });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error.code, 'SHANGAR_NAME_BLOCKED');
+    const before = (await list()).length;
+    assert.equal((await patch(named.body.shangar.id, { name: 'kaboom' })).body.error.code, 'SHANGAR_NAME_BLOCKED');
+    assert.equal((await list()).length, before, 'nothing saved on a blocked name');
+    assert.equal((await post({ idol: 'krishna', items: { upper_wear: freeUpper.id }, name: 'shangarreserved' })).status, 201,
+      'reserved usernames do not apply to look names');
+  } finally { await h.query("DELETE FROM blocked_words WHERE word IN ('kaboom', 'shangarreserved')"); }
+
+  const byId = async (id) => (await list()).find((s) => s.id === id);
+  assert.equal((await byId(named.body.shangar.id)).name, 'Janmashtami look', 'GET returns the name');
+  assert.equal((await byId(unnamed.body.shangar.id)).name, null);
+
+  // rename
+  const r = await patch(unnamed.body.shangar.id, { name: ' Diwali ' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.shangar.name, 'Diwali');
+  assert.deepEqual(r.body.shangar.items, { upper_wear: freeUpper.id }, 'items unchanged');
+  assert.equal((await byId(unnamed.body.shangar.id)).name, 'Diwali');
+  assert.equal((await patch(unnamed.body.shangar.id, { name: null })).body.shangar.name, null, 'null clears');
+  assert.equal((await patch(named.body.shangar.id, { name: '' })).body.shangar.name, null, "'' clears");
+  assert.equal((await patch(named.body.shangar.id, {})).status, 400, 'name is required on PATCH');
+  assert.equal((await patch(named.body.shangar.id, { name: 'y'.repeat(41) })).status, 400);
+  assert.equal((await patch(999999, { name: 'x' })).status, 404);
+  const other = await adult('other@example.org', 'other_one');
+  const foreign = await patch(gu.body.shangar.id, { name: 'mine' }, other);
+  assert.equal(foreign.status, 404);
+  assert.equal(foreign.body.error.code, 'SHANGAR_NOT_FOUND');
+  assert.equal((await byId(gu.body.shangar.id)).name, 'જન્માષ્ટમી શણગાર', 'untouched by another profile');
+});

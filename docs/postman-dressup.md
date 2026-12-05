@@ -72,10 +72,12 @@ amount: -40, reference: "dressup_item:<itemId>", … }, balance: { balance, life
 ```bash
 curl -s -X POST http://localhost:3000/api/v1/profiles/<pid>/dressup/shangars \
   -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
-  -d '{"idol":"krishna","items":{"upper_wear":<freeItemId>,"flute":<boughtItemId>}}'
+  -d '{"idol":"krishna","name":"Janmashtami look","items":{"upper_wear":<freeItemId>,"flute":<boughtItemId>}}'
+curl -s -X PATCH http://localhost:3000/api/v1/profiles/<pid>/dressup/shangars/<shangarId> \n  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d '{"name":"Diwali"}'
 curl -s -X DELETE http://localhost:3000/api/v1/profiles/<pid>/dressup/shangars/<shangarId> -H "Authorization: Bearer <token>"
 ```
-Expected 201: `{ shangar: { id, idol: "krishna", items: { upper_wear, flute }, createdAt } }`; delete → `{ deleted: true, id }`.
+Expected 201: `{ shangar: { id, idol: "krishna", name: "Janmashtami look", items: { upper_wear, flute }, createdAt } }`; rename → 200 `{ shangar }` (`null` or `""` clears the name); delete → `{ deleted: true, id }`.
+- `name` is optional: trimmed, at most 40 characters (longer → **400 `VALIDATION_ERROR`**); a name containing a blocked word → **400 `SHANGAR_NAME_BLOCKED`**.
 - An item not owned (and not free): **403 `ITEM_NOT_OWNED`** `{ itemIds }`.
 - An item of another category or idol: **400 `ITEM_CATEGORY_MISMATCH`**; a category the idol does not have
   (`flute` on Thakorji): **400 `CATEGORY_NOT_FOUND`**; unknown idol: **404 `IDOL_NOT_FOUND`**.

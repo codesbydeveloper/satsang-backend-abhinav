@@ -2,6 +2,7 @@ const { query, tx } = require('../db');
 const { ApiError, badRequest, conflict, notFound } = require('../utils/errors');
 const sparks = require('./sparks');
 const { MAX_SHANGARS } = require('../utils/dressup');
+const { loadWords, wordReason } = require('../utils/usernameFilter');
 
 /**
  * Dress Up purchases and saved Shangars (Milestone 2, chunk 2.5A, contract 6.1). Everything belongs to the playable
@@ -21,7 +22,7 @@ async function ownedItemIds(profileId, c) {
 }
 
 const shangarView = (s, items) => ({
-  id: Number(s.id), idol: s.idol_key,
+  id: Number(s.id), idol: s.idol_key, name: s.name ?? null,
   items: Object.fromEntries(items.filter((x) => x.shangar_id === s.id).map((x) => [x.category_key, Number(x.item_id)])),
   createdAt: s.created_at,
 });
@@ -89,7 +90,8 @@ async function buy(profileId, itemId, transactionId) {
  * idol and category (400 CATEGORY_NOT_FOUND / ITEM_CATEGORY_MISMATCH, 409 ITEM_UNAVAILABLE) and owned or free
  * (403 ITEM_NOT_OWNED). At most MAX_SHANGARS per profile (409 SHANGAR_LIMIT).
  */
-async function saveShangar(profileId, idolKey, items) {
+async function saveShangar(profileId, idolKey, items, name = null) {
+  name = await checkShangarName(name);
   const id = await tx(async (c) => {
     await c.query('SELECT id FROM profiles WHERE id = ? FOR UPDATE', [profileId]);
     const idol = (await c.query('SELECT * FROM dressup_idols WHERE idol_key = ? AND is_active = 1', [idolKey]))[0];
@@ -109,7 +111,7 @@ async function saveShangar(profileId, idolKey, items) {
     if (notOwned.length) throw new ApiError(403, 'ITEM_NOT_OWNED', 'This profile does not own all of these items', { itemIds: notOwned });
     const n = Number((await c.query('SELECT COUNT(*) AS n FROM profile_shangars WHERE profile_id = ?', [profileId]))[0].n);
     if (n >= MAX_SHANGARS) throw new ApiError(409, 'SHANGAR_LIMIT', `At most ${MAX_SHANGARS} Shangars can be saved: delete one first`, { max: MAX_SHANGARS });
-    const r = await c.query('INSERT INTO profile_shangars (profile_id, idol_id, created_at) VALUES (?,?,UTC_TIMESTAMP())', [profileId, idol.id]);
+    const r = await c.query('INSERT INTO profile_shangars (profile_id, idol_id, name, created_at) VALUES (?,?,?,UTC_TIMESTAMP())', [profileId, idol.id, name]);
     for (const [k, v] of entries) {
       await c.query('INSERT INTO profile_shangar_items (shangar_id, category_id, item_id) VALUES (?,?,?)', [r.insertId, cats.get(k).id, v]);
     }
@@ -118,9 +120,31 @@ async function saveShangar(profileId, idolKey, items) {
   return (await listShangars(profileId)).find((s) => s.id === Number(id));
 }
 
+/**
+ * A Shangar name as typed (the route already trimmed it and capped it at 40 characters): '' or null → null (unnamed).
+ * 400 SHANGAR_NAME_BLOCKED when it contains a word of the blocked-words list (kind 'blocked'; reserved names are for
+ * usernames only and do not apply here).
+ */
+async function checkShangarName(name) {
+  if (name == null) return null;
+  const n = String(name).normalize('NFC').trim();
+  if (!n) return null;
+  const words = (await loadWords()).filter((w) => w.kind !== 'reserved');
+  if (wordReason(n, words)) throw badRequest('SHANGAR_NAME_BLOCKED', 'That name cannot be used');
+  return n;
+}
+
+/** Renames a saved Shangar of this profile (null or '' clears the name). 404 SHANGAR_NOT_FOUND. */
+async function renameShangar(profileId, shangarId, name) {
+  name = await checkShangarName(name);
+  const r = await query('UPDATE profile_shangars SET name = ? WHERE id = ? AND profile_id = ?', [name, shangarId, profileId]);
+  if (!r.affectedRows) throw notFound('SHANGAR_NOT_FOUND', 'Saved Shangar not found');
+  return (await listShangars(profileId)).find((s) => s.id === Number(shangarId));
+}
+
 async function deleteShangar(profileId, shangarId) {
   const r = await query('DELETE FROM profile_shangars WHERE id = ? AND profile_id = ?', [shangarId, profileId]);
   if (!r.affectedRows) throw notFound('SHANGAR_NOT_FOUND', 'Saved Shangar not found');
 }
 
-module.exports = { itemRef, ownedItemIds, listShangars, profileState, buy, saveShangar, deleteShangar };
+module.exports = { itemRef, ownedItemIds, listShangars, profileState, buy, saveShangar, renameShangar, checkShangarName, deleteShangar };

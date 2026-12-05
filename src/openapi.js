@@ -131,7 +131,7 @@ module.exports = {
           key: str({ enum: ['lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear', 'flute'] }), name: obj({ en: str(), gu: str({ nullable: true }) }), layerOrder: int(),
           items: { type: 'array', items: ref('DressUpItem') } }) },
       }),
-      Shangar: obj({ id: int(), idol: str({ example: 'krishna' }), items: { type: 'object', additionalProperties: int(), example: { upper_wear: 12, flute: 40 }, description: 'category key → item id' }, createdAt: str() }),
+      Shangar: obj({ id: int(), idol: str({ example: 'krishna' }), name: str({ nullable: true, maxLength: 40, example: 'Janmashtami look', description: 'Player-chosen name; null = unnamed' }), items: { type: 'object', additionalProperties: int(), example: { upper_wear: 12, flute: 40 }, description: 'category key → item id' }, createdAt: str() }),
       DressUpLimits: obj({ maxBytes: int({ example: 5242880 }), maxMb: int({ example: 5 }), thumbnailSize: int({ example: 256 }), maxOffset: int({ example: 512 }), maxPrice: int(), maxShangars: int({ example: 50 }) }),
       Feedback: obj({
         id: int(), accountId: int(), profileId: int(), username: str(), isChild: bool(), category: str({ enum: ['bug', 'idea', 'other'] }),
@@ -429,11 +429,17 @@ module.exports = {
       requestBody: body(obj({ transactionId: str({ maxLength: 64, description: 'Unique id from the app (UUID); a retry with the same id is processed once' }) }, ['transactionId'])),
       responses: { 201: ok('Bought', obj({ duplicate: bool(), profileId: int(), itemId: int(), pricePaid: int(), acquiredAt: str(), transaction: obj({ id: int(), transactionId: str(), amount: int(), type: str(), status: str(), reference: str() }), balance: obj({ balance: int(), lifetimeEarned: int(), lifetimeSpent: int(), pending: int() }) })), 200: ok('Already bought with this transactionId'), ...errors(400, 401, 403, 404, 409) } }) },
     '/profiles/{id}/dressup/shangars': { post: op('Dress Up', 'Save a look (Shangar): one idol, at most one item per category', {
-      description: 'Only the playing profile. Every item must be an active item of that idol and category (400 CATEGORY_NOT_FOUND / ITEM_CATEGORY_MISMATCH, 409 ITEM_UNAVAILABLE) and owned or free (403 ITEM_NOT_OWNED { itemIds }). At most 50 per profile (409 SHANGAR_LIMIT). 404 IDOL_NOT_FOUND.',
+      description: 'Only the playing profile. Every item must be an active item of that idol and category (400 CATEGORY_NOT_FOUND / ITEM_CATEGORY_MISMATCH, 409 ITEM_UNAVAILABLE) and owned or free (403 ITEM_NOT_OWNED { itemIds }). At most 50 per profile (409 SHANGAR_LIMIT). 404 IDOL_NOT_FOUND. Optional name: trimmed, ≤ 40 characters, "" or null = unnamed; 400 SHANGAR_NAME_BLOCKED when it contains a blocked word.',
       security: user, parameters: [idParam],
-      requestBody: body(obj({ idol: str({ example: 'krishna' }), items: { type: 'object', additionalProperties: int(), minProperties: 1, example: { upper_wear: 12, flute: 40 } } }, ['idol', 'items'])),
+      requestBody: body(obj({ name: str({ nullable: true, maxLength: 40, example: 'Janmashtami look' }), idol: str({ example: 'krishna' }), items: { type: 'object', additionalProperties: int(), minProperties: 1, example: { upper_wear: 12, flute: 40 } } }, ['idol', 'items'])),
       responses: { 201: ok('Saved', obj({ shangar: ref('Shangar') })), ...errors(400, 401, 403, 404, 409) } }) },
-    '/profiles/{id}/dressup/shangars/{shangarId}': { delete: op('Dress Up', 'Delete a saved Shangar (only the playing profile; 404 SHANGAR_NOT_FOUND)', {
+    '/profiles/{id}/dressup/shangars/{shangarId}': {
+      patch: op('Dress Up', 'Rename a saved Shangar (only the playing profile)', {
+        description: 'name: trimmed, ≤ 40 characters; null or "" clears it. 400 SHANGAR_NAME_BLOCKED (blocked word) / VALIDATION_ERROR, 404 SHANGAR_NOT_FOUND.',
+        security: user, parameters: [idParam, { name: 'shangarId', in: 'path', required: true, schema: int() }],
+        requestBody: body(obj({ name: str({ nullable: true, maxLength: 40, example: 'Janmashtami look' }) }, ['name'])),
+        responses: { 200: ok('Renamed', obj({ shangar: ref('Shangar') })), ...errors(400, 401, 403, 404) } }),
+      delete: op('Dress Up', 'Delete a saved Shangar (only the playing profile; 404 SHANGAR_NOT_FOUND)', {
       security: user, parameters: [idParam, { name: 'shangarId', in: 'path', required: true, schema: int() }],
       responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404) } }) },
     '/news': { get: op('Home', 'News & Updates: active items whose publish date has passed, pinned first, then newest first (public)', {
