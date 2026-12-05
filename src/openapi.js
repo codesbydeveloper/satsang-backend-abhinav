@@ -36,7 +36,7 @@ module.exports = {
   },
   servers: [{ url: '/api/v1' }],
   tags: [
-    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Admin Dress Up' }, { name: 'Parent PIN' },
+    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Admin Dress Up' }, { name: 'Questions' }, { name: 'Admin Questions' }, { name: 'Parent PIN' },
     { name: 'Admin Auth' }, { name: 'Admin Management' }, { name: 'Admin Users' }, { name: 'Admin Moderation' }, { name: 'Admin Audit' }, { name: 'Admin Dashboard' }, { name: 'Admin Deletion Requests' }, { name: 'Referrals' }, { name: 'Admin Referrals' }, { name: 'Export' },
   ],
   components: {
@@ -132,6 +132,48 @@ module.exports = {
           items: { type: 'array', items: ref('DressUpItem') } }) },
       }),
       Shangar: obj({ id: int(), idol: str({ example: 'krishna' }), name: str({ nullable: true, maxLength: 40, example: 'Janmashtami look', description: 'Player-chosen name; null = unnamed' }), items: { type: 'object', additionalProperties: int(), example: { upper_wear: 12, flute: 40 }, description: 'category key → item id' }, createdAt: str() }),
+// ---- Question Bank (Milestone 3, chunk 3.1A, contract 6.5) ----
+      Bilingual: obj({ en: str({ nullable: true }), gu: str({ nullable: true }) }),
+      QuizGroup: obj({ id: int(), mode: str({ enum: ['sanatan', 'satsang'] }), name: ref('Bilingual'), type: str({ enum: ['sabha_range', 'topic'] }) }),
+      AdminQuizGroup: { allOf: [ref('QuizGroup'), obj({ active: bool(), sortOrder: int(), questions: int({ description: 'Questions using it (any status)' }), published: int(), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
+      QuestionImage: obj({ url: str(), version: str(), width: int(), height: int() }),
+      QuestionInput: obj({
+        mode: str({ enum: ['sanatan', 'satsang'] }), quizGroupId: int({ nullable: true, description: 'A group of the same mode (400 QUIZ_GROUP_MODE_MISMATCH / QUIZ_GROUP_NOT_FOUND)' }),
+        type: str({ enum: ['multiple_choice', 'multi_select', 'true_false', 'arrange_order'] }),
+        textEn: str({ maxLength: 1000, nullable: true }), textGu: str({ maxLength: 1000, nullable: true }),
+        explanationEn: str({ maxLength: 2000, nullable: true }), explanationGu: str({ maxLength: 2000, nullable: true, description: 'Shown after answering (POST /questions/check)' }),
+        difficulty: str({ enum: ['easy', 'medium', 'hard'] }), useIn: str({ enum: ['quizzes', 'games', 'both'], default: 'both' }),
+        ageGroups: { type: 'array', items: str({ enum: AGE_GROUP_KEYS }), description: 'One or more age groups (publishing needs at least 1)' },
+        options: { type: 'array', maxItems: 8, items: obj({ textEn: str({ maxLength: 500, nullable: true }), textGu: str({ maxLength: 500, nullable: true }), isCorrect: bool(), correctPosition: int({ minimum: 1, maximum: 8, nullable: true, description: 'arrange_order only; leave out on every item = the items are written in the correct order' }) }) },
+        writtenBy: str({ maxLength: 100, nullable: true }), notes: str({ maxLength: 1000, nullable: true }),
+        imageFileName: str({ maxLength: 255, nullable: true, description: 'The picture named in the sheet; publishing waits until it is uploaded (PUT /admin/questions/{id}/image)' }),
+      }, ['mode', 'type', 'difficulty', 'options']),
+      AdminQuestion: obj({
+        id: int(), mode: str(), quizGroup: { ...ref('QuizGroup'), nullable: true }, type: str(), status: str({ enum: ['draft', 'published', 'archived'] }),
+        text: ref('Bilingual'), explanation: ref('Bilingual'), difficulty: str(), useIn: str(), ageGroups: { type: 'array', items: str() },
+        options: { type: 'array', items: obj({ id: int(), text: ref('Bilingual'), isCorrect: bool(), correctPosition: int({ nullable: true }), sortOrder: int() }) },
+        languages: obj({ en: bool(), gu: bool() }, ['en', 'gu']), image: { ...ref('QuestionImage'), nullable: true }, imageFileName: str({ nullable: true }),
+        writtenBy: str({ nullable: true }), notes: str({ nullable: true }), sample: bool({ description: 'Placeholder from npm run seed:questions-sample' }),
+        publishProblems: { type: 'array', items: obj({ field: str(), message: str() }), description: 'What still stops publishing ([] = publishable)' },
+        stats: obj({ timesAnswered: int(), timesCorrect: int(), correctRate: { type: 'number', nullable: true } }),
+        createdBy: int({ nullable: true }), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }), publishedAt: str({ nullable: true }),
+      }),
+      AppQuestion: obj({
+        id: int(), mode: str(), quizGroup: { ...ref('QuizGroup'), nullable: true }, type: str({ enum: ['multiple_choice', 'multi_select', 'true_false', 'arrange_order'] }), difficulty: str(),
+        text: ref('Bilingual'), image: { ...ref('QuestionImage'), nullable: true },
+        options: { type: 'array', items: obj({ id: int(), text: ref('Bilingual') }), description: 'Never says which is correct. arrange_order items come shuffled (never in the correct order).' },
+      }),
+      QuestionImportReport: obj({
+        summary: obj({ rows: int({ description: 'Non-empty data rows' }), ready: int(), errors: int(), skipped: int(), newQuizGroups: { type: 'array', items: obj({ mode: str(), name: str() }) } }),
+        rows: { type: 'array', items: obj({
+          row: int({ description: 'Sheet row number (header = 1)' }), status: str({ enum: ['ready', 'error', 'skipped'] }),
+          reason: str({ enum: ['example', 'not_ready', 'already_in_bank'], description: 'skipped rows: EXAMPLE row / Status is not "Reviewed - ready to import" (sheetStatus) / the same mode + question text is already in the bank (questionId)' }),
+          sheetStatus: str(), questionId: int(),
+          errors: { type: 'array', items: obj({ column: str(), message: str() }) }, warnings: { type: 'array', items: obj({ column: str({ nullable: true }), message: str() }) },
+          question: obj({ mode: str(), type: str(), text: ref('Bilingual'), quizGroup: str({ nullable: true, description: 'Name of a group that will be created' }), quizGroupId: int({ nullable: true }), ageGroups: { type: 'array', items: str() }, options: int() }),
+        }) },
+      }),
+      QuestionCountCell: obj({ published: int(), warning: bool({ description: 'Fewer than 20 published' }) }),
       DressUpLimits: obj({ maxBytes: int({ example: 5242880 }), maxMb: int({ example: 5 }), thumbnailSize: int({ example: 256 }), maxOffset: int({ example: 512 }), maxPrice: int(), maxShangars: int({ example: 50 }) }),
       Feedback: obj({
         id: int(), accountId: int(), profileId: int(), username: str(), isChild: bool(), category: str({ enum: ['bug', 'idea', 'other'] }),
@@ -798,6 +840,101 @@ module.exports = {
     '/admin/dressup/items/{id}/image': { put: op('Admin Dress Up', 'Replace the item PNG (same rules as adding; clears the placeholder flag; audited dressup.item_image_replaced). The old file is removed.', {
       security: admin, parameters: [idParam], requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary', description: 'PNG, ≤ 5 MB, exactly the idol canvas size' }) }, ['file']) } } },
       responses: { 200: ok('Replaced', obj({ item: ref('AdminDressUpItem') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404) } }) },
+    // ---- Question Bank (Milestone 3, chunk 3.1A, contract 6.5) ----
+    '/quiz-groups': { get: op('Questions', 'Active quiz groups (Satsang Sabha ranges, Sanatan topics) in the admin order (public)', {
+      parameters: [{ name: 'mode', in: 'query', schema: str({ enum: ['sanatan', 'satsang'] }) }],
+      responses: { 200: ok('Groups', obj({ quizGroups: { type: 'array', items: ref('QuizGroup') } })), ...errors(400) } }) },
+    '/questions/sample': { get: op('Questions', 'Random published questions WITHOUT correct answers (public; Explore mode too)', {
+      description: 'Never sends isCorrect, correctPosition, the explanation or the correct order: arrange_order items come shuffled. Grade with POST /questions/check. useIn=quizzes (default) or games: questions marked for it or both. Questions of inactive quiz groups are left out; an inactive / unknown / other-mode quizGroup → 404 QUIZ_GROUP_NOT_FOUND. count ≤ 50; fewer come back when the bank has fewer.',
+      parameters: [{ name: 'mode', in: 'query', required: true, schema: str({ enum: ['sanatan', 'satsang'] }) }, { name: 'ageGroup', in: 'query', schema: str({ enum: AGE_GROUP_KEYS }) },
+        { name: 'quizGroup', in: 'query', schema: int() }, { name: 'difficulty', in: 'query', schema: str({ enum: ['easy', 'medium', 'hard'] }) },
+        { name: 'useIn', in: 'query', schema: str({ enum: ['quizzes', 'games'], default: 'quizzes' }) }, { name: 'count', in: 'query', schema: int({ minimum: 1, maximum: 50, default: 20 }) }],
+      responses: { 200: ok('Questions', obj({ requested: int(), count: int(), questions: { type: 'array', items: ref('AppQuestion') } })), ...errors(400, 404) } }) },
+    '/questions/check': { post: op('Questions', 'Grade answers on the server (the authority); returns the right answers and explanations only now', {
+      description: 'optionIds: the chosen option (multiple_choice, true_false), every chosen option in any order (multi_select: right only when exactly the correct set), or every item in the player\'s order (arrange_order). Unknown / unpublished questions → correct: null, reason QUESTION_UNAVAILABLE (not counted). Each graded answer adds to the question\'s basic stats. ≤ 50 answers; each question once (400 DUPLICATE_QUESTION).',
+      requestBody: body(obj({ answers: { type: 'array', minItems: 1, maxItems: 50, items: obj({ questionId: int(), optionIds: { type: 'array', maxItems: 8, items: int() } }, ['questionId', 'optionIds']) } }, ['answers'])),
+      responses: { 200: ok('Results', obj({ total: int(), graded: int(), correctCount: int(), results: { type: 'array', items: obj({ questionId: int(), type: str(), correct: { type: 'boolean', nullable: true }, reason: str({ enum: ['QUESTION_UNAVAILABLE'] }), correctOptionIds: { type: 'array', items: int(), description: 'arrange_order: in the correct order' }, explanation: ref('Bilingual') }) } })), ...errors(400) } }) },
+    '/admin/questions': {
+      get: op('Admin Questions', 'List questions with filters + paging (Full Admin + Content Editor); correct answers included', {
+        description: 'difficulty, type, status and useIn take one value or several separated by commas. quizGroupId=none = questions without a group. search looks in the question, options, explanation, Written by (both languages) and the id.',
+        security: admin, parameters: [
+          { name: 'mode', in: 'query', schema: str({ enum: ['sanatan', 'satsang'] }) }, { name: 'ageGroup', in: 'query', schema: str({ enum: AGE_GROUP_KEYS }) },
+          { name: 'quizGroupId', in: 'query', schema: str({ example: '3 or none' }) }, { name: 'difficulty', in: 'query', schema: str({ example: 'easy,medium' }) },
+          { name: 'type', in: 'query', schema: str({ example: 'multiple_choice,true_false' }) }, { name: 'status', in: 'query', schema: str({ example: 'draft' }) },
+          { name: 'useIn', in: 'query', schema: str({ example: 'both' }) }, { name: 'sample', in: 'query', schema: str({ enum: ['true', 'false'] }) },
+          { name: 'search', in: 'query', schema: str({ maxLength: 200 }) }, { name: 'sort', in: 'query', schema: str({ enum: ['newest', 'oldest', 'updated'], default: 'newest' }) }, ...pageParams],
+        responses: { 200: ok('Page', obj({ questions: { type: 'array', items: ref('AdminQuestion') }, page: int(), pageSize: int(), total: int() })), ...errors(400, 401, 403) } }),
+      post: op('Admin Questions', 'Create a question (always a draft; audited question.created)', {
+        description: 'Type rules on every save: multiple_choice 2–6 options with exactly 1 correct; multi_select 2–6 options with ≥ 1 correct; true_false exactly 2 options with 1 correct; arrange_order 2–8 items with unique positions 1..n. Every option needs text, the question needs English or Gujarati. 400 QUESTION_INVALID { details: [{ field, message }] } / VALIDATION_ERROR.',
+        security: admin, requestBody: body(ref('QuestionInput')),
+        responses: { 201: ok('Created', obj({ question: ref('AdminQuestion') })), ...errors(400, 401, 403) } }),
+    },
+    '/admin/questions/counts': { get: op('Admin Questions', 'Published questions per mode / age group / quiz group (and quiz group × age group), warning when fewer than 20', {
+      security: admin, parameters: [{ name: 'useIn', in: 'query', schema: str({ enum: ['quizzes', 'games'] }), description: 'Count only questions usable there (both included); default: all' }],
+      responses: { 200: ok('Counts', obj({ threshold: int({ example: 20 }), useIn: str(), modes: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ mode: str(), withoutGroup: int(),
+        ageGroups: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ key: str(), label: str() })] } },
+        quizGroups: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ id: int(), name: ref('Bilingual'), active: bool(), ageGroups: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ key: str() })] } } })] } } })] } } })), ...errors(401, 403) } }) },
+    '/admin/questions/template': { get: op('Admin Questions', "Download the client's question template (.xlsx; format=csv: the same header as CSV)", {
+      security: admin, parameters: [{ name: 'format', in: 'query', schema: str({ enum: ['xlsx', 'csv'], default: 'xlsx' }) }],
+      responses: { 200: { description: 'The file', content: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { schema: str({ format: 'binary' }) }, 'text/csv': { schema: str() } } }, ...errors(401, 403, 404) } }) },
+    '/admin/questions/export.csv': { get: op('Admin Questions', 'Export the filtered questions in the template columns (CSV, UTF-8 BOM; audited question.exported)', {
+      description: 'Same filters as the list, every page. Status: "Reviewed - ready to import" (draft / published) or "Archived", so the file can be imported again. Correct answer: 2 / 1,3 / 1 or 2 / IN ORDER (arrange items written in the correct order). Check: OK or what stops publishing. Text starting with = + - @ gets a leading apostrophe (taken off again on import).',
+      security: admin, parameters: ['mode', 'ageGroup', 'quizGroupId', 'difficulty', 'type', 'status', 'useIn', 'sample', 'search', 'sort'].map((n) => ({ name: n, in: 'query', schema: str() })),
+      responses: { 200: { description: 'CSV file', content: { 'text/csv': { schema: str() } } }, ...errors(400, 401, 403) } }) },
+    '/admin/questions/import/preview': { post: op('Admin Questions', 'Upload the question sheet (.xlsx tab "Questions", or .csv) and check every row; nothing is saved yet', {
+      description: 'Columns as in the template (matched by header name; Q No., Written by, Notes, Check, Image file name and the explanations may be left out; else 400 SHEET_COLUMNS_MISSING { missing }). Only rows with Status "Reviewed - ready to import" are imported; EXAMPLE rows and other statuses are skipped and listed. Age groups: Y under each one. A new Quiz group / Topic name becomes a new group on confirm (warning). Rows already in the bank (same mode + English or Gujarati question) are skipped; the same question twice in the sheet is an error. 400 FILE_REQUIRED / FILE_TYPE_NOT_ALLOWED / SHEET_INVALID / SHEET_EMPTY / SHEET_TOO_LARGE (5000 rows), 413 FILE_TOO_LARGE (5 MB). The preview is kept 1 hour for the same admin.',
+      security: admin, requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary', description: '.xlsx or .csv, ≤ 5 MB' }) }, ['file']) } } },
+      responses: { 200: ok('Preview', { allOf: [obj({ importId: str(), fileName: str(), expiresAt: str() }), ref('QuestionImportReport')] }), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403) } }) },
+    '/admin/questions/import/{importId}/confirm': { post: op('Admin Questions', 'Import the ready rows of a preview as DRAFTS (checked again; audited question.imported)', {
+      description: 'Rows with errors are left out. 404 IMPORT_NOT_FOUND (unknown, or another admin\'s), 409 IMPORT_ALREADY_CONFIRMED / IMPORT_EXPIRED, 400 NOTHING_TO_IMPORT.',
+      security: admin, parameters: [{ name: 'importId', in: 'path', required: true, schema: str() }],
+      responses: { 201: ok('Imported', { allOf: [obj({ imported: int(), questionIds: { type: 'array', items: int() }, createdQuizGroups: { type: 'array', items: obj({ id: int(), mode: str(), name: str() }) } }), ref('QuestionImportReport')] }), ...errors(400, 401, 403, 404, 409) } }) },
+    '/admin/questions/{id}': {
+      get: op('Admin Questions', 'One question', { security: admin, parameters: [idParam], responses: { 200: ok('Question', obj({ question: ref('AdminQuestion') })), ...errors(401, 403, 404) } }),
+      patch: op('Admin Questions', 'Edit any fields (options are replaced as a whole when sent; audited question.updated from → to)', {
+        description: 'The type rules apply; a published question must stay publishable (400 QUESTION_NOT_PUBLISHABLE). Changing the type needs the options too (400 OPTIONS_REQUIRED).',
+        security: admin, parameters: [idParam], requestBody: body(ref('QuestionInput')),
+        responses: { 200: ok('Updated', obj({ question: ref('AdminQuestion') })), ...errors(400, 401, 403, 404) } }),
+      delete: op('Admin Questions', 'Delete a draft (Full Admin only); a published / archived question is archived instead', {
+        description: 'Audited question.deleted or question.archived. Content Editor → 403 ROLE_FORBIDDEN.',
+        security: admin, parameters: [idParam], responses: { 200: ok('Deleted or archived', obj({ deleted: bool(), archived: bool(), id: int() })), ...errors(401, 403, 404) } }),
+    },
+    '/admin/questions/{id}/duplicate': { post: op('Admin Questions', 'Copy a question as a new draft (same picture; no stats; audited question.duplicated)', {
+      security: admin, parameters: [idParam], responses: { 201: ok('Copy', obj({ question: ref('AdminQuestion') })), ...errors(401, 403, 404) } }) },
+    '/admin/questions/{id}/publish': { post: op('Admin Questions', 'Publish (from draft or archived; audited question.published)', {
+      description: 'Needs English + Gujarati for the question and every option, ≥ 1 age group, the type rules, and the named picture uploaded: 400 QUESTION_NOT_PUBLISHABLE { details: [{ field, message }] }. 409 STATUS_CONFLICT when already published.',
+      security: admin, parameters: [idParam], responses: { 200: ok('Published', obj({ question: ref('AdminQuestion') })), ...errors(400, 401, 403, 404, 409) } }) },
+    '/admin/questions/{id}/unpublish': { post: op('Admin Questions', 'Back to draft (from published or archived; audited question.unpublished)', {
+      security: admin, parameters: [idParam], responses: { 200: ok('Draft', obj({ question: ref('AdminQuestion') })), ...errors(401, 403, 404, 409) } }) },
+    '/admin/questions/{id}/archive': { post: op('Admin Questions', 'Archive (from draft or published; audited question.archived). The app never gets archived questions.', {
+      security: admin, parameters: [idParam], responses: { 200: ok('Archived', obj({ question: ref('AdminQuestion') })), ...errors(401, 403, 404, 409) } }) },
+    '/admin/questions/{id}/image': {
+      put: op('Admin Questions', 'Upload or replace the picture (PNG or JPEG, ≤ 5 MB, ≤ 4096 px a side; audited question.image_uploaded / image_replaced)', {
+        description: 'Same media storage as music and Dress Up (/media/questions/<sha256>.png|jpg, cached for good). The file name becomes imageFileName. 400 FILE_REQUIRED / FILE_TYPE_NOT_ALLOWED / IMAGE_INVALID / IMAGE_TOO_LARGE, 413 FILE_TOO_LARGE.',
+        security: admin, parameters: [idParam], requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }) }, ['file']) } } },
+        responses: { 200: ok('Saved', obj({ question: ref('AdminQuestion') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404) } }),
+      delete: op('Admin Questions', 'Remove the picture and its file name (audited question.image_removed)', {
+        security: admin, parameters: [idParam], responses: { 200: ok('Removed', obj({ question: ref('AdminQuestion') })), ...errors(401, 403, 404) } }),
+    },
+    '/admin/quiz-groups': {
+      get: op('Admin Questions', 'Quiz groups (inactive too) with question counts', {
+        security: admin, parameters: [{ name: 'mode', in: 'query', schema: str({ enum: ['sanatan', 'satsang'] }) }],
+        responses: { 200: ok('Groups', obj({ quizGroups: { type: 'array', items: ref('AdminQuizGroup') } })), ...errors(401, 403) } }),
+      post: op('Admin Questions', 'Add a quiz group at the end of its mode (audited quiz_group.created)', {
+        description: 'type defaults to sabha_range for Satsang and topic for Sanatan. 409 QUIZ_GROUP_EXISTS (same English name in the mode, any case).',
+        security: admin, requestBody: body(obj({ mode: str({ enum: ['sanatan', 'satsang'] }), nameEn: str({ maxLength: 100, example: 'Sabha 51-60' }), nameGu: str({ maxLength: 100, nullable: true }), type: str({ enum: ['sabha_range', 'topic'] }), active: bool() }, ['mode', 'nameEn'])),
+        responses: { 201: ok('Created', obj({ quizGroup: ref('AdminQuizGroup') })), ...errors(400, 401, 403, 409) } }),
+    },
+    '/admin/quiz-groups/order': { put: op('Admin Questions', "Set the order of one mode's groups: every id of that mode exactly once (audited quiz_group.reordered)", {
+      security: admin, requestBody: body(obj({ mode: str({ enum: ['sanatan', 'satsang'] }), ids: { type: 'array', items: int() } }, ['mode', 'ids'])),
+      responses: { 200: ok('Saved', obj({ mode: str(), ids: { type: 'array', items: int() } })), ...errors(400, 401, 403) } }) },
+    '/admin/quiz-groups/{id}': {
+      patch: op('Admin Questions', 'Edit names / type / active (audited quiz_group.updated). An inactive group hides its questions from the app.', {
+        security: admin, parameters: [idParam], requestBody: body(obj({ nameEn: str({ maxLength: 100 }), nameGu: str({ maxLength: 100, nullable: true }), type: str({ enum: ['sabha_range', 'topic'] }), active: bool() })),
+        responses: { 200: ok('Updated', obj({ quizGroup: ref('AdminQuizGroup') })), ...errors(400, 401, 403, 404, 409) } }),
+      delete: op('Admin Questions', 'Delete an unused group (Full Admin only; 409 QUIZ_GROUP_IN_USE: move the questions or deactivate it; audited quiz_group.deleted)', {
+        security: admin, parameters: [idParam], responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404, 409) } }),
+    },
     '/admin/audit-log': { get: op('Admin Audit', 'Who changed what and when (Full Admin, read-only)', {
       security: admin, parameters: ['adminId', 'action', 'entityType', 'from', 'to', 'page', 'pageSize'].map((n) => ({ name: n, in: 'query', schema: str() })), responses: { 200: ok('Audit entries'), ...errors(401, 403) } }) },
   },

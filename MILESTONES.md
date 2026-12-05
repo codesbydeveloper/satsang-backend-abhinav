@@ -46,4 +46,25 @@
 - [x] Dress Up: saved Shangar names on the server — optional `name` (trimmed, ≤ 40 characters, blocked-words check → 400 `SHANGAR_NAME_BLOCKED`; reserved usernames do not apply) on `POST …/dressup/shangars`, returned in `GET /profiles/{id}/dressup`, `PATCH …/dressup/shangars/{shangarId}` `{ name }` to rename (null or "" clears; playing profile only) — migration 026; Swagger; tests (1 new)
 - [x] Daily Spin today's top winners (client approved 3 Dec 2026, usernames only): `GET /spin/winners/today` → `{ topReward, winners: [username] }`: profiles whose spin today (America/New_York game day, DST-aware) landed on the wheel's highest reward, newest first, each once, max 5; public (Explore too), cached 60 s, rate limited; deleted profiles, accounts awaiting deletion and blocked-word usernames left out; `SPIN_WINNERS_ENABLED` (default true) + Full Admin toggle `/admin/home/spin-winners` (audited `spin.winners_toggled`; also `winnersEnabled` in `/admin/home/spin-segments`); off → `[]`; Swagger; tests (6). Steps: `docs/postman-home.md` section 7
 - [ ] Dress Up in the app (Unity) and the Admin Panel Dress Up section; final artwork from Loyadham (upload only)
-## M3 ... M4: see CLAUDE.md
+## M3
+- [x] 3.1A Question Bank backend (contract 6.5), one shared bank for Quizzes, Bhakti Blast, Cricket Quest, Daily Challenges and Puzzles (migration 027):
+  - **Data:** `quiz_groups` (Satsang Sabha ranges / Sanatan topics, ordered per mode, seeded from the client's template). `questions` (4 types, en + gu, explanation, difficulty, use in, draft / published / archived, optional picture in the music / Dress Up media storage). `question_options` (correct flag or correct position). `question_age_groups` (several per question). `question_stats`.
+  - **Rules:**
+    - Per type: multiple choice has 2–6 options with exactly 1 correct; multi-select has at least 1 correct; true / false has exactly 2 options; arrange in order has 2–8 items with unique positions.
+    - Publishing needs English + Gujarati everywhere, at least 1 age group, and the named picture uploaded.
+  - **Admin API:**
+    - `/admin/questions`: list with filters and paging, create, edit, duplicate, publish / unpublish / archive, delete (Full Admin; drafts only, others are archived), picture upload.
+    - `/admin/questions/counts`: published questions per mode / age group / quiz group, `warning` below 20.
+    - Template download, CSV export (template columns, UTF-8 BOM), sheet import (preview row by row, then confirm as drafts).
+    - `/admin/quiz-groups`: CRUD and order.
+    - Everything is audited.
+  - **Import:** accepts the client's `Satsang-Spark-Question-Template.xlsx` exactly (copied to `docs/question-template/`) or the same columns as CSV. Only "Reviewed - ready to import" rows are imported; EXAMPLE rows are skipped.
+  - **App API:**
+    - `GET /quiz-groups`.
+    - `GET /questions/sample`: never sends correct answers, explanations or the arrange order.
+    - `POST /questions/check`: grades on the server and counts the stats.
+  - **Other:** `npm run seed:questions-sample` adds 10 placeholder questions per mode (`--remove` deletes them). Steps in `docs/postman-questions.md`.
+- [ ] Load Loyadham's question bank (200–350 questions) and the question pictures; remove the samples
+- [ ] Admin Panel Question Bank section; Quizzes, Learn, Puzzles and Bhakti Blast (later 3.x chunks); encrypted offline question pack (later chunk)
+
+## M4: see CLAUDE.md

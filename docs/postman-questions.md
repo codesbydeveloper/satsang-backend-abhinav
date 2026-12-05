@@ -1,0 +1,165 @@
+# Question Bank backend (Milestone 3, chunk 3.1A, contract 6.5): curl / Postman steps
+
+This bank of questions is shared by Quizzes, Bhakti Blast, Cricket Quest, Daily Challenges and Puzzles.
+
+To try these requests:
+- Use the base URL `http://localhost:3000/api/v1` (start the server with `npm run dev`).
+- In Postman, choose *Import → Raw text* and paste any command below. For uploads, Postman shows a *form-data* body with a **File** field named `file`.
+- Run `npm run migrate` first. Migration **027** adds the tables and the client's starting quiz groups:
+  - Satsang: Sabha 1-10 … 41-50.
+  - Sanatan: Bhagavad Gita, Ramayana, Mahabharata, Festivals, Avatars, Vedas & Upanishads, General Sanatan.
+- Optionally, run `npm run seed:questions-sample`. It adds 10 sample questions per mode, published and marked `[Sample]` / `[નમૂનો]`. Remove them with `npm run seed:questions-sample -- --remove`.
+
+## Rules
+
+**Types.** Every save checks the type rules, drafts included (400 `QUESTION_INVALID` with `details: [{ field, message }]`):
+
+| Type | Options | Correct answer |
+|---|---|---|
+| `multiple_choice` | 2–6 | exactly 1 option has `isCorrect` |
+| `multi_select` | 2–6 | at least 1 option has `isCorrect` |
+| `true_false` | exactly 2 | 1 option has `isCorrect` |
+| `arrange_order` | 2–8 items | every item has a unique `correctPosition` 1..n |
+
+For `arrange_order`, you can leave out every `correctPosition`; the items are then taken as written in the correct order. Every option needs text, and the question needs English or Gujarati text.
+
+**Publishing.** A question can be published only when it has (400 `QUESTION_NOT_PUBLISHABLE` otherwise):
+- English and Gujarati for the question and every option;
+- at least one age group;
+- its picture uploaded, if a picture file name is set.
+
+`publishProblems` on every admin question lists what is still missing. A published question must stay publishable when you edit it.
+
+**Status.** A question is `draft`, `published` or `archived`. Only published questions reach the app, and only when their quiz group is active.
+
+**Age groups.** A question can be tagged with several age groups (the age group keys, for example `"Bals/Balikas A"`, `"Vadil"`).
+
+**Use in.** `quizzes`, `games` or `both`. The app asks for `useIn=quizzes` or `useIn=games`, and questions marked `both` count for either.
+
+**Roles.**
+- Full Admin and Content Editor can do everything except delete.
+- Deleting is **Full Admin only**:
+  - Only a draft is really deleted. A published or archived question is archived instead.
+  - A quiz group can be deleted only when no question uses it (409 `QUIZ_GROUP_IN_USE`); otherwise deactivate it.
+- Every change is in the audit log: `question.*` and `quiz_group.*`.
+
+**Server is the authority.**
+- `GET /questions/sample` never sends `isCorrect`, `correctPosition`, the explanation or the correct order. Arrange items come shuffled.
+- `POST /questions/check` grades the answers. Only then does it return `correctOptionIds` and the explanation, and it counts the question's basic stats.
+
+`<adminToken>` below is the admin token; log in first, as in `postman-admin-19nov.md`.
+
+## Admin: quiz groups
+
+```bash
+curl http://localhost:3000/api/v1/admin/quiz-groups?mode=satsang -H "Authorization: Bearer <adminToken>"
+
+curl -X POST http://localhost:3000/api/v1/admin/quiz-groups -H "Authorization: Bearer <adminToken>" -H "Content-Type: application/json" \
+  -d '{"mode":"satsang","nameEn":"Sabha 51-60","nameGu":"સભા ૫૧-૬૦"}'
+
+curl -X PATCH http://localhost:3000/api/v1/admin/quiz-groups/6 -H "Authorization: Bearer <adminToken>" -H "Content-Type: application/json" -d '{"active":false}'
+
+# every group id of the mode, in the new order
+curl -X PUT http://localhost:3000/api/v1/admin/quiz-groups/order -H "Authorization: Bearer <adminToken>" -H "Content-Type: application/json" \
+  -d '{"mode":"satsang","ids":[5,4,3,2,1,13]}'
+
+curl -X DELETE http://localhost:3000/api/v1/admin/quiz-groups/13 -H "Authorization: Bearer <adminToken>"
+```
+
+## Admin: questions
+
+```bash
+# create (always a draft)
+curl -X POST http://localhost:3000/api/v1/admin/questions -H "Authorization: Bearer <adminToken>" -H "Content-Type: application/json" -d '{
+  "mode":"satsang","quizGroupId":1,"type":"multiple_choice","difficulty":"easy","useIn":"both",
+  "textEn":"Who founded the Swaminarayan Sampraday?","textGu":"સ્વામિનારાયણ સંપ્રદાયની સ્થાપના કોણે કરી?",
+  "explanationEn":"Bhagwan Swaminarayan founded the Sampraday.","explanationGu":"ભગવાન સ્વામિનારાયણે સંપ્રદાયની સ્થાપના કરી.",
+  "ageGroups":["Bals/Balikas A","Bals/Balikas B","Bals/Balikas C"],
+  "options":[{"textEn":"Bhagwan Swaminarayan","textGu":"ભગવાન સ્વામિનારાયણ","isCorrect":true},
+             {"textEn":"Gunatitanand Swami","textGu":"ગુણાતીતાનંદ સ્વામી"},
+             {"textEn":"Gopalanand Swami","textGu":"ગોપાળાનંદ સ્વામી"}]}'
+
+# arrange in order: items written in the correct order (or give each a correctPosition)
+curl -X POST http://localhost:3000/api/v1/admin/questions -H "Authorization: Bearer <adminToken>" -H "Content-Type: application/json" -d '{
+  "mode":"sanatan","type":"arrange_order","difficulty":"medium","textEn":"Arrange the four Yugas.","textGu":"ચાર યુગને ગોઠવો.","ageGroups":["Vadil"],
+  "options":[{"textEn":"Satya Yuga","textGu":"સત્યયુગ"},{"textEn":"Treta Yuga","textGu":"ત્રેતાયુગ"},{"textEn":"Dvapara Yuga","textGu":"દ્વાપરયુગ"},{"textEn":"Kali Yuga","textGu":"કળિયુગ"}]}'
+
+# list: filters mode, ageGroup, quizGroupId (or none), difficulty / type / status / useIn (comma lists), sample, search; page, pageSize; sort newest | oldest | updated
+curl "http://localhost:3000/api/v1/admin/questions?mode=satsang&ageGroup=Vadil&status=draft,published&search=Gita&page=1&pageSize=25" -H "Authorization: Bearer <adminToken>"
+
+curl http://localhost:3000/api/v1/admin/questions/1 -H "Authorization: Bearer <adminToken>"
+curl -X PATCH http://localhost:3000/api/v1/admin/questions/1 -H "Authorization: Bearer <adminToken>" -H "Content-Type: application/json" -d '{"difficulty":"hard","ageGroups":["Vadil","Shishu"]}'
+curl -X POST http://localhost:3000/api/v1/admin/questions/1/duplicate -H "Authorization: Bearer <adminToken>"
+curl -X POST http://localhost:3000/api/v1/admin/questions/1/publish   -H "Authorization: Bearer <adminToken>"
+curl -X POST http://localhost:3000/api/v1/admin/questions/1/unpublish -H "Authorization: Bearer <adminToken>"
+curl -X POST http://localhost:3000/api/v1/admin/questions/1/archive   -H "Authorization: Bearer <adminToken>"
+curl -X DELETE http://localhost:3000/api/v1/admin/questions/1         -H "Authorization: Bearer <adminToken>"   # Full Admin
+
+# picture (PNG / JPEG, ≤ 5 MB, ≤ 4096 px a side); the file name becomes imageFileName
+curl -X PUT http://localhost:3000/api/v1/admin/questions/1/image -H "Authorization: Bearer <adminToken>" -F "file=@gita_01.png;type=image/png"
+curl -X DELETE http://localhost:3000/api/v1/admin/questions/1/image -H "Authorization: Bearer <adminToken>"
+
+# published counts per mode / age group / quiz group (warning: true below 20); useIn=quizzes|games optional
+curl http://localhost:3000/api/v1/admin/questions/counts?useIn=quizzes -H "Authorization: Bearer <adminToken>"
+```
+
+## Admin: template, import, export
+
+The import accepts the client's **`Satsang-Spark-Question-Template.xlsx`** exactly (tab *Questions*; a copy is in `docs/question-template/`), or the same columns as CSV (Google Sheets *File → Download → .csv*). Its columns are:
+
+- **Q No.**, **Status**, **Written by**, **Mode**, **Quiz group / Topic**
+- the **9 age-group columns**, with `Y` under each group the question suits
+- **Difficulty**
+- **Question type**: `Multiple Choice` | `Multi-Select` | `True / False` | `Arrange in Order`
+- **Use in**
+- **Question (English / Gujarati)**
+- **Option 1–6 (English / Gujarati)**
+- **Correct answer**: `2` | `1,3` | `1` or `2` | `IN ORDER`
+- **Image file name**, **Explanation (English / Gujarati)**, **Notes**, **Check**
+
+How rows are handled:
+- Only rows whose Status is **"Reviewed - ready to import"** are imported. EXAMPLE rows and other statuses are skipped and listed.
+- A quiz group or topic name that does not exist yet becomes a new group when you confirm (shown as a warning).
+- A row whose question is already in the bank (same mode and English or Gujarati text) is skipped.
+- The same question twice in the sheet is an error.
+- Rows with errors are never imported. Everything imported arrives as a **draft**.
+- The preview is kept for 1 hour, and only the admin who uploaded it can confirm it.
+
+```bash
+curl -o template.xlsx http://localhost:3000/api/v1/admin/questions/template -H "Authorization: Bearer <adminToken>"
+curl -o template.csv "http://localhost:3000/api/v1/admin/questions/template?format=csv" -H "Authorization: Bearer <adminToken>"
+
+# 1) preview: row-by-row errors / warnings, nothing saved yet → importId
+curl -X POST http://localhost:3000/api/v1/admin/questions/import/preview -H "Authorization: Bearer <adminToken>" -F "file=@Satsang-Spark-Question-Template.xlsx"
+# 2) confirm: the ready rows become drafts
+curl -X POST http://localhost:3000/api/v1/admin/questions/import/<importId>/confirm -H "Authorization: Bearer <adminToken>"
+
+# export: the same filters as the list, the template columns, UTF-8 BOM (opens in Excel with Gujarati intact)
+curl -o questions.csv "http://localhost:3000/api/v1/admin/questions/export.csv?mode=satsang" -H "Authorization: Bearer <adminToken>"
+```
+
+What the export contains:
+- **Status** is "Reviewed - ready to import" (or "Archived"), so the file can be imported again.
+- The items of an arrange question are written in the correct order.
+- **Check** says `OK` or names what still stops publishing.
+
+## App (no login needed; Explore mode too)
+
+```bash
+curl "http://localhost:3000/api/v1/quiz-groups?mode=sanatan"
+
+# random published questions WITHOUT answers: mode (required), ageGroup, quizGroup, difficulty, useIn=quizzes|games, count ≤ 50 (default 20)
+curl "http://localhost:3000/api/v1/questions/sample?mode=satsang&ageGroup=Bals/Balikas%20B&quizGroup=1&count=20"
+
+# grade: optionIds = the chosen option (MC, true/false), every chosen option (multi-select), or all items in the player's order (arrange)
+curl -X POST http://localhost:3000/api/v1/questions/check -H "Content-Type: application/json" \
+  -d '{"answers":[{"questionId":1,"optionIds":[1]},{"questionId":4,"optionIds":[14,12,13,11]}]}'
+```
+
+The response looks like this (`correct: null` means the question is unknown or not published, and it is not counted):
+
+```json
+{ "total": 2, "graded": 2, "correctCount": 1,
+  "results": [{ "questionId": 1, "type": "multiple_choice", "correct": true, "correctOptionIds": [1], "explanation": { "en": "…", "gu": "…" } },
+              { "questionId": 4, "type": "arrange_order", "correct": false, "correctOptionIds": [11, 12, 13, 14], "explanation": { "en": null, "gu": null } }] }
+```

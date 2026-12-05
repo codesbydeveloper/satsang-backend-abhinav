@@ -54,6 +54,7 @@ function createApp() {
   api.use(require('./routes/public'));
   api.use(require('./routes/home'));
   api.use(require('./routes/dressup'));        // /dressup/idols + /profiles/:id/dressup…
+  api.use(require('./routes/questions'));      // /quiz-groups, /questions/sample, /questions/check
   api.use('/auth', require('./routes/auth'));
   api.use('/me', require('./routes/account'));
   api.use('/profiles', require('./routes/profiles'));
@@ -74,6 +75,8 @@ function createApp() {
   api.use('/admin/feedback', require('./routes/admin/feedback'));
   api.use('/admin/music', require('./routes/admin/music'));
   api.use('/admin/dressup', require('./routes/admin/dressup'));
+  api.use('/admin/questions', require('./routes/admin/questions'));
+  api.use('/admin/quiz-groups', require('./routes/admin/quizGroups'));
   app.use('/api/v1', api);
 
   app.get('/api-docs.json', (_req, res) => res.json(openapi));
