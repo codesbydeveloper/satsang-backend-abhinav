@@ -1,7 +1,10 @@
+const crypto = require('crypto');
 const express = require('express');
+const config = require('../config');
 const { z } = require('zod');
 const { query, tx } = require('../db');
 const validate = require('../middleware/validate');
+const { questionsSampleLimiter, questionsCheckLimiter } = require('../middleware/rateLimit');
 const { badRequest, notFound } = require('../utils/errors');
 const { AGE_GROUP_KEYS } = require('../utils/ageGroup');
 const Q = require('../utils/questions');
@@ -11,10 +14,17 @@ const Q = require('../utils/questions');
 // The server is the authority on answers: GET /questions/sample never sends which option is correct (nor the
 // explanation, nor the correct order of an arrange question); POST /questions/check grades on the server and only
 // then returns the right answer. The encrypted offline pack is a later chunk.
+// Both public endpoints are rate limited (60 / minute per IP each), and an answer counts in a question's stats at most
+// once per question per IP per hour. /questions/check never awards Sparks: quiz Sparks (chunk 3.2) come only from an
+// authenticated, server-verified endpoint.
 const router = express.Router();
 
 const MAX_SAMPLE = 50;
 const MAX_CHECK = 50;
+const STATS_WINDOW_MINUTES = 60;
+
+/** The caller's IP as a keyed hash (the raw IP is never stored). */
+const ipHash = (req) => crypto.createHmac('sha256', config.jwtSecret).update('question-stats:' + (req.ip || '')).digest('hex');
 
 router.get('/quiz-groups', validate(z.object({ mode: z.enum(Q.MODES).optional() }), 'query'), async (req, res) => {
   const { mode } = req.validated.query;
@@ -22,7 +32,7 @@ router.get('/quiz-groups', validate(z.object({ mode: z.enum(Q.MODES).optional() 
   res.json({ quizGroups: rows.map(Q.groupView) });
 });
 
-router.get('/questions/sample', validate(z.object({
+router.get('/questions/sample', questionsSampleLimiter, validate(z.object({
   mode: z.enum(Q.MODES),
   ageGroup: z.enum(AGE_GROUP_KEYS).optional(),
   quizGroup: z.coerce.number().int().positive().optional(),
@@ -47,7 +57,7 @@ router.get('/questions/sample', validate(z.object({
 
 // Grades answers: optionIds = the chosen option (multiple choice, true / false), every chosen option (multi-select)
 // or every item in the player's order (arrange). Unknown / unpublished questions come back with correct: null.
-router.post('/questions/check', validate(z.object({
+router.post('/questions/check', questionsCheckLimiter, validate(z.object({
   answers: z.array(z.object({
     questionId: z.number().int().positive(),
     optionIds: z.array(z.number().int().positive()).max(8),
@@ -67,13 +77,20 @@ router.post('/questions/check', validate(z.object({
   });
   const graded = results.filter((r) => r.correct !== null);
   if (graded.length) {
+    const ip = ipHash(req);
     await tx(async (c) => {
       for (const r of [...graded].sort((x, y) => x.questionId - y.questionId)) {
+        // at most once per question per IP per STATS_WINDOW_MINUTES: a new pair, or one last counted before the window
+        const fresh = (await c.query('INSERT IGNORE INTO question_stat_seen (question_id, ip_hash, last_counted_at) VALUES (?, ?, UTC_TIMESTAMP())', [r.questionId, ip])).affectedRows === 1
+          || (await c.query(`UPDATE question_stat_seen SET last_counted_at = UTC_TIMESTAMP() WHERE question_id = ? AND ip_hash = ?
+              AND last_counted_at <= UTC_TIMESTAMP() - INTERVAL ? MINUTE`, [r.questionId, ip, STATS_WINDOW_MINUTES])).affectedRows === 1;
+        if (!fresh) continue;
         await c.query(`INSERT INTO question_stats (question_id, times_answered, times_correct, last_answered_at) VALUES (?, 1, ?, UTC_TIMESTAMP())
           ON DUPLICATE KEY UPDATE times_answered = times_answered + 1, times_correct = times_correct + VALUES(times_correct), last_answered_at = UTC_TIMESTAMP()`,
         [r.questionId, r.correct ? 1 : 0]);
       }
     });
+    await query('DELETE FROM question_stat_seen WHERE last_counted_at < UTC_TIMESTAMP() - INTERVAL 1 DAY LIMIT 1000');
   }
   res.json({ total: answers.length, graded: graded.length, correctCount: graded.filter((r) => r.correct).length, results });
 });

@@ -64,6 +64,7 @@
     - `GET /questions/sample`: never sends correct answers, explanations or the arrange order.
     - `POST /questions/check`: grades on the server and counts the stats.
   - **Other:** `npm run seed:questions-sample` adds 10 placeholder questions per mode (`--remove` deletes them). Steps in `docs/postman-questions.md`.
+- [x] Question Bank public endpoints: `GET /questions/sample` and `POST /questions/check` rate limited (60 / minute per IP each, 429 `RATE_LIMITED`); stats count an answer at most once per question per IP per hour (hashed IP, migration 028); `/questions/check` never awards Sparks (quiz Sparks in 3.2 only from an authenticated, server-verified endpoint)
 - [ ] Load Loyadham's question bank (200–350 questions) and the question pictures; remove the samples
 - [ ] Admin Panel Question Bank section; Quizzes, Learn, Puzzles and Bhakti Blast (later 3.x chunks); encrypted offline question pack (later chunk)
 

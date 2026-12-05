@@ -10,6 +10,7 @@ const sharp = require('sharp');
 const h = require('./helpers');
 const { api, bearer } = h;
 const { readXlsx, readCsv } = require('../src/utils/sheetReader');
+const rateLimits = require('../src/middleware/rateLimit');
 const { seedSamples, removeSamples } = require('../src/utils/questionSamples');
 
 beforeEach(h.resetDb);
@@ -551,9 +552,9 @@ test('app: sample never sends correct answers (nor explanation or the arrange or
     { questionId: s.id, optionIds: ids(s, (o) => o.isCorrect).reverse() }, { questionId: a.id, optionIds: [...right].reverse() }] });
   assert.deepEqual(again.body.results.map((r) => r.correct), [true, false]);
   assert.equal((await api().post('/api/v1/questions/check').send({ answers: [{ questionId: m.id, optionIds: [] }, { questionId: m.id, optionIds: [] }] })).body.error.code, 'DUPLICATE_QUESTION');
-  // stats
+  // stats: the same IP answered twice within the hour → counted once (the first, wrong answer)
   const stat = (await api().get(`/api/v1/admin/questions/${s.id}`).set(auth)).body.question.stats;
-  assert.deepEqual(stat, { timesAnswered: 2, timesCorrect: 1, correctRate: 0.5 });
+  assert.deepEqual(stat, { timesAnswered: 1, timesCorrect: 0, correctRate: 0 });
 });
 
 // ---------------------------------------------------------------- roles, delete, groups
@@ -627,4 +628,68 @@ test('seed:questions-sample: 10 bilingual, publishable placeholder questions per
   const auth = await admin();
   assert.equal((await api().get('/api/v1/admin/questions?sample=true').set(auth)).body.total, 20);
   assert.deepEqual(await removeSamples(), { removed: 20 });
+});
+
+// ---------------------------------------------------------------- public endpoints: rate limits, stats per IP, no Sparks
+
+test('stats: an answer counts at most once per question per IP per hour (IP stored only as a hash); check never awards Sparks', async () => {
+  const auth = await admin();
+  const q = await published(auth, mc());
+  const right = q.options.find((o) => o.isCorrect).id;
+  const answer = (ip, optionIds = [right]) => api().post('/api/v1/questions/check').set('X-Forwarded-For', ip).send({ answers: [{ questionId: q.id, optionIds }] });
+  const stats = async () => (await api().get(`/api/v1/admin/questions/${q.id}`).set(auth)).body.question.stats;
+
+  assert.equal((await answer('203.0.113.10')).body.results[0].correct, true);
+  assert.equal((await answer('203.0.113.10')).status, 200);                    // still graded…
+  assert.equal((await answer('203.0.113.10', [right + 1])).body.results[0].correct, false);
+  assert.deepEqual(await stats(), { timesAnswered: 1, timesCorrect: 1, correctRate: 1 });   // …but counted once
+  await answer('203.0.113.11', [right + 1]);                                     // another IP counts
+  assert.deepEqual(await stats(), { timesAnswered: 2, timesCorrect: 1, correctRate: 0.5 });
+
+  const seen = await h.query('SELECT * FROM question_stat_seen');
+  assert.equal(seen.length, 2);
+  assert.ok(seen.every((r) => /^[0-9a-f]{64}$/.test(r.ip_hash) && !r.ip_hash.includes('203')));
+  // an hour later the same IP counts again
+  await h.query('UPDATE question_stat_seen SET last_counted_at = UTC_TIMESTAMP() - INTERVAL 61 MINUTE');
+  await answer('203.0.113.10');
+  assert.deepEqual(await stats(), { timesAnswered: 3, timesCorrect: 2, correctRate: 0.667 });
+  // rows older than a day are cleaned up by the endpoint
+  await h.query('UPDATE question_stat_seen SET last_counted_at = UTC_TIMESTAMP() - INTERVAL 25 HOUR');
+  await answer('203.0.113.12');
+  assert.equal((await h.query('SELECT COUNT(*) AS n FROM question_stat_seen'))[0].n, 1);
+
+  // a logged-in player checking answers gets no Sparks (quiz Sparks: chunk 3.2, authenticated + server-verified only)
+  const user = await h.adultLogin();
+  const before = (await api().get(`/api/v1/profiles/${user.profiles[0].id}/sparks`).set(bearer(user.accessToken))).body;
+  const ledger = async () => Number((await h.query('SELECT COUNT(*) AS n FROM sparks_transactions'))[0].n);
+  const rowsBefore = await ledger();
+  const r = await api().post('/api/v1/questions/check').set(bearer(user.accessToken)).send({ answers: [{ questionId: q.id, optionIds: [right] }] });
+  assert.equal(r.status, 200);
+  assert.ok(!JSON.stringify(r.body).toLowerCase().includes('spark'));
+  const afterBal = (await api().get(`/api/v1/profiles/${user.profiles[0].id}/sparks`).set(bearer(user.accessToken))).body;
+  assert.deepEqual(afterBal, before);
+  assert.equal(await ledger(), rowsBefore);
+});
+
+test('rate limits: /questions/sample and /questions/check allow 60 requests a minute per IP each, then 429 RATE_LIMITED', async () => {
+  rateLimits.testing.enabled = true;
+  try {
+    const sample = (ip) => api().get('/api/v1/questions/sample?mode=satsang').set('X-Forwarded-For', ip);
+    const check = (ip) => api().post('/api/v1/questions/check').set('X-Forwarded-For', ip).send({ answers: [{ questionId: 999999, optionIds: [1] }] });
+    for (const [call, ip] of [[sample, '198.51.100.21'], [check, '198.51.100.22']]) {
+      for (let i = 0; i < 60; i++) {
+        const r = await call(ip);
+        assert.equal(r.status, 200, `request ${i + 1}`);
+      }
+      const blocked = await call(ip);
+      assert.equal(blocked.status, 429);
+      assert.equal(blocked.body.error.code, 'RATE_LIMITED');
+      assert.ok(blocked.headers.ratelimit || blocked.headers['ratelimit-policy']);
+      assert.equal((await call('198.51.100.99')).status, 200);   // another IP is not affected
+    }
+    // the two limits are separate: the IP blocked on /sample can still check
+    assert.equal((await check('198.51.100.21')).status, 200);
+  } finally {
+    rateLimits.testing.enabled = false;
+  }
 });

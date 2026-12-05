@@ -1,13 +1,19 @@
 const rateLimit = require('express-rate-limit');
 const config = require('../config');
 
-const make = (windowMs, limit, code = 'RATE_LIMITED') => rateLimit({
+// Rate limits are off in tests, except for a limiter a test switches on (testing.enabled = true) to check it.
+const testing = { enabled: false };
+const make = (windowMs, limit, code = 'RATE_LIMITED', { testable = false } = {}) => rateLimit({
   windowMs, limit, standardHeaders: 'draft-7', legacyHeaders: false,
-  skip: () => config.env === 'test',
+  skip: () => config.env === 'test' && !(testable && testing.enabled),
   handler: (_req, res) => res.status(429).json({ error: { code, message: 'Too many attempts. Please wait and try again.' } }),
 });
 
 module.exports = {
+  testing,
+  // Public Question Bank endpoints (no login): per IP, each endpoint separately
+  questionsSampleLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),   // GET /questions/sample
+  questionsCheckLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),    // POST /questions/check
   authLimiter: make(15 * 60 * 1000, 30),          // register / login / refresh
   codeLimiter: make(60 * 60 * 1000, 10),          // anything that sends an email code
   usernameLimiter: make(60 * 1000, 30),           // username availability checks

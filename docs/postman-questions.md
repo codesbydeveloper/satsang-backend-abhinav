@@ -46,6 +46,8 @@ For `arrange_order`, you can leave out every `correctPosition`; the items are th
 **Server is the authority.**
 - `GET /questions/sample` never sends `isCorrect`, `correctPosition`, the explanation or the correct order. Arrange items come shuffled.
 - `POST /questions/check` grades the answers. Only then does it return `correctOptionIds` and the explanation, and it counts the question's basic stats.
+- Both public endpoints allow **60 requests a minute per IP** each (then 429 `RATE_LIMITED`). An answer counts in the stats **at most once per question per IP per hour** (the IP is stored only as a hash).
+- `/questions/check` **never awards Sparks**. Quiz Sparks (chunk 3.2) come only from an authenticated, server-verified endpoint.
 
 `<adminToken>` below is the admin token; log in first, as in `postman-admin-19nov.md`.
 
