@@ -27,13 +27,13 @@ Use the `accessToken` from this answer for the next calls (it has the new profil
 ```bash
 curl -s -X POST http://localhost:3000/api/v1/me/explore-import -H "Authorization: Bearer <accessToken>" -H "Content-Type: application/json" -d '{
   "avatarId": 3, "mode": "sanatan",
-  "sparks":    [ { "txId": "6f1c2a3e-1111-4c1e-9a1b-000000000001", "amount": 10, "reason": "quiz_correct", "at": "2026-10-30T10:00:00Z" } ],
+  "sparks":    [ { "txId": "6f1c2a3e-1111-4c1e-9a1b-000000000001", "amount": 10, "reason": "learn", "at": "2026-10-30T10:00:00Z" } ],
   "purchases": [ { "txId": "6f1c2a3e-1111-4c1e-9a1b-000000000002", "itemId": "flute_gold", "sparks": 5, "at": "2026-10-30T10:05:00Z" } ],
   "scores":    [ { "txId": "6f1c2a3e-1111-4c1e-9a1b-000000000003", "game": "quiz", "itemId": "q1", "score": 7, "at": "2026-10-30T10:06:00Z" } ],
   "progress":  [ { "txId": "6f1c2a3e-1111-4c1e-9a1b-000000000004", "area": "learn", "itemId": "l1", "value": 100, "at": "2026-10-30T10:07:00Z" } ] }'
 ```
-Expected: `200 { "profileId": …, "firstImport": true, "imported": 4, "duplicates": 0, "pending": { "sparks": 1, … } }`.
-Nothing is credited: the entries are stored as `pending_import` (verified in Milestone 2/3).
+Expected: `200 { "profileId": …, "firstImport": true, "imported": 4, "rejected": 0, "duplicates": 0, "credited": { "sparks": 10 }, "pending": { … } }`.
+Sparks entries are capped at the Sparks config; quiz and unknown reasons are rejected (`rejected`). The others wait as `pending_import`.
 **Same request again** (a retry): `200` with `"imported": 0, "duplicates": 4` (idempotent by `txId`).
 Errors: `409 PROFILE_REQUIRED` (no profile yet), `409 EXPLORE_ALREADY_IMPORTED` (a parent importing into a second
 child), `403 PARENT_MODE_REQUIRED` (a parent sending `profileId` from a child's session), `400 VALIDATION_ERROR`

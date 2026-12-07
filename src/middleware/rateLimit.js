@@ -14,6 +14,8 @@ module.exports = {
   // Public Question Bank endpoints (no login): per IP, each endpoint separately
   questionsSampleLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),   // GET /questions/sample
   questionsCheckLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),    // POST /questions/check
+  quizStartLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),         // POST /quizzes/:groupId/start
+  quizSubmitLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),        // POST /quiz-sessions/:id/submit
   authLimiter: make(15 * 60 * 1000, 30),          // register / login / refresh
   codeLimiter: make(60 * 60 * 1000, 10),          // anything that sends an email code
   usernameLimiter: make(60 * 1000, 30),           // username availability checks

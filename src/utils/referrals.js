@@ -147,7 +147,7 @@ async function referralView(account) {
  * referrer is still waiting, the referral becomes 'qualified' and the referrer's pending ledger row is verified
  * (status 'credited'; it stays 'qualified' while the referrer has no profile yet). Pass the quiz endpoint's tx
  * connection `c` to make it part of the same transaction.
- * TODO(M3 Quizzes): call from the quiz-completion endpoint.
+ * Called by services/quizzes.js (POST /quiz-sessions/:id/submit).
  * @returns {Promise<boolean>} true when a referral qualified now
  */
 async function onFirstQuizCompleted(profileId, c) {

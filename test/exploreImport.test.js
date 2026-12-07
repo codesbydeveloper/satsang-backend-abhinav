@@ -17,14 +17,15 @@ async function independentWithProfile(email = 'meera@example.org', username = 'l
   const v = (await api().post('/api/v1/auth/verify-email').send({ email, code: h.lastCode(email) })).body;
   const p = await api().post('/api/v1/me/profile').set(bearer(v.accessToken)).send({ username, avatarId: 4, mode: 'satsang', country: 'IN' });
   assert.equal(p.status, 201, JSON.stringify(p.body));
-  return { auth: bearer(p.body.accessToken), profileId: p.body.profile.id };
+  const accountId = Number((await h.query('SELECT account_id FROM profiles WHERE id = ?', [p.body.profile.id]))[0].account_id);
+  return { auth: bearer(p.body.accessToken), profileId: p.body.profile.id, accountId };
 }
 
 const at = '2026-10-29T09:00:00Z';
 const record = () => ({
   avatarId: 9,
   mode: 'sanatan',
-  sparks: [{ txId: randomUUID(), amount: 10, reason: 'quiz_correct', at }, { txId: randomUUID(), amount: 5, reason: 'daily_visit', at }],
+  sparks: [{ txId: randomUUID(), amount: 10, reason: 'learn', at }, { txId: randomUUID(), amount: 5, reason: 'puzzle', at }],
   purchases: [{ txId: randomUUID(), itemId: 'crown_gold', sparks: 8, at }],
   scores: [{ txId: randomUUID(), game: 'quiz', itemId: 'quiz_1', score: 7, at }],
   progress: [{ txId: randomUUID(), area: 'learn', itemId: 'lesson_1', value: 100, at }],
@@ -35,7 +36,7 @@ test('independent: Sparks entries credited to the ledger, others pending_import,
   const s = await independentWithProfile();
   const r = await send(s.auth, record());
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual(r.body, { profileId: s.profileId, firstImport: true, imported: 5, duplicates: 0, credited: { sparks: 15 }, pending: { sparks: 0, purchases: 1, scores: 1, progress: 1 } });
+  assert.deepEqual(r.body, { profileId: s.profileId, firstImport: true, imported: 5, rejected: 0, duplicates: 0, credited: { sparks: 15 }, pending: { sparks: 0, purchases: 1, scores: 1, progress: 1 } });
   const p = (await h.query('SELECT avatar_id, mode FROM profiles WHERE id = ?', [s.profileId]))[0];
   assert.equal(p.avatar_id, 9);
   assert.equal(p.mode, 'sanatan');
@@ -65,7 +66,7 @@ test('idempotent: the same transaction ids again count as duplicates (a retry af
 test('batches: a later call for the same profile adds new entries; avatar/path only on the first call', async () => {
   const s = await independentWithProfile();
   assert.equal((await send(s.auth, record())).status, 200);
-  const more = await send(s.auth, { avatarId: 1, mode: 'satsang', sparks: [{ txId: randomUUID(), amount: 3, reason: 'quiz_correct', at }] });
+  const more = await send(s.auth, { avatarId: 1, mode: 'satsang', sparks: [{ txId: randomUUID(), amount: 3, reason: 'jigsaw', at }] });
   assert.equal(more.status, 200);
   assert.equal(more.body.imported, 1);
   assert.equal(more.body.credited.sparks, 3);
@@ -146,6 +147,37 @@ test('validation: UUID transaction ids, codes only (no free text), at most 200 e
     assert.equal(r.body.error.code, 'VALIDATION_ERROR');
   }
   assert.equal(Number((await h.query('SELECT COUNT(*) AS n FROM explore_import_items'))[0].n), 0);
+});
+
+test('Sparks entries are not trusted: quiz and unknown reasons rejected (and logged), the others capped at the Sparks config', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const s = await independentWithProfile();   // 25 years: game 5, puzzle 15, learn 10
+  const e = (reason, amount) => ({ txId: randomUUID(), amount, reason, at });
+  const body = { sparks: [e('quiz_correct', 10), e('quiz', 10), e('daily_quiz.bonus', 10), e('free_sparks', 10), e('constructor', 10),
+    e('game', 100000), e('word_search', 100000), e('learn', 4)] };
+  const r = await send(s.auth, body);
+  assert.equal(r.status, 200, 'the import itself still succeeds');
+  assert.deepEqual([r.body.imported, r.body.rejected, r.body.duplicates, r.body.credited.sparks], [3, 5, 0, 5 + 15 + 4]);
+  const rows = await h.query('SELECT code, status, reject_reason FROM explore_import_items');
+  const of = (c) => { const x = rows.find((y) => y.code === c); return [x.status, x.reject_reason]; };
+  for (const c of ['quiz_correct', 'quiz', 'daily_quiz.bonus']) assert.deepEqual(of(c), ['rejected', 'quiz_not_allowed'], c);
+  for (const c of ['free_sparks', 'constructor']) assert.deepEqual(of(c), ['rejected', 'unknown_reason'], c);
+  assert.deepEqual(of('game'), ['credited', null]);
+  assert.equal(warn.mock.calls.filter((x) => /EXPLORE IMPORT REJECTED/.test(x.arguments[0])).length, 5);
+  const again = await send(s.auth, body);
+  assert.deepEqual([again.body.imported, again.body.rejected, again.body.duplicates, again.body.credited.sparks], [0, 0, 8, 0]);
+  assert.equal((await api().get(`/api/v1/profiles/${s.profileId}/sparks`).set(s.auth)).body.balance, 124);
+  await h.query("UPDATE sparks_reward_config SET sparks = 0 WHERE activity = 'game'");
+  assert.equal((await send(s.auth, { sparks: [e('game', 5)] })).body.rejected, 1, 'nothing configured');
+});
+
+test('at most 500 credited Sparks entries per account', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const s = await independentWithProfile();
+  await h.query('INSERT INTO explore_import_items (tx_id, account_id, profile_id, kind, code, amount, client_at, status) VALUES ?',
+    [Array.from({ length: 499 }, () => [randomUUID(), s.accountId, s.profileId, 'sparks', 'learn', 1, '2026-10-29 09:00:00', 'credited'])]);
+  const r = await send(s.auth, { sparks: [1, 2, 3].map(() => ({ txId: randomUUID(), amount: 1, reason: 'learn', at })) });
+  assert.deepEqual([r.body.imported, r.body.rejected], [1, 2]);
 });
 
 test('deleting the account deletes its Explore import', async () => {

@@ -3,6 +3,7 @@ const S = require('./schemas');
 const { toSql } = require('./time');
 const { badRequest, conflict, forbidden, notFound } = require('./errors');
 const sparks = require('../services/sparks');
+const { effectiveAgeGroup } = require('./profiles');
 
 /**
  * Explore → account (client, 30 Oct 2026). The app keeps an Explore record on the device (no account, nothing
@@ -15,14 +16,27 @@ const sparks = require('../services/sparks');
  * - Idempotent by transaction id: an entry already stored (by any call) is counted as a duplicate, never twice.
  * - The nickname is not sent: the app pre-fills it as the username in Profile setup / Add child, where it is
  *   live-checked and can be edited, so the import never overrides the user's choice.
- * - 'sparks' entries are credited to the profile's Sparks ledger at once (Milestone 2; verified, type explore_import,
- *   the entry's transaction id) and marked 'credited'. Other entries stay 'pending_import'.
+ * - 'sparks' entries are NOT trusted (chunk 3.2): quiz reasons are rejected (quiz Sparks come only from
+ *   POST /quiz-sessions/:id/submit), unknown reasons are rejected, the others are capped at the Sparks config for the
+ *   activity and the profile's age group, and an account gets at most MAX_SPARKS_ENTRIES of them. A rejected entry is
+ *   stored as 'rejected' with its reject_reason and logged; the call itself still succeeds (the app gives up the whole
+ *   import on a 4xx). The rest is credited to the ledger (type explore_import) and marked 'credited'. Other entries stay 'pending_import'.
  *   TODO(M2 Dress Up): verify and apply 'purchase' entries (creditPendingImports).
  *   TODO(M3 Quizzes / Puzzles / Learn): re-verify 'score' and 'progress' entries the same way.
  */
 
 /** Entries per request (the JSON body limit is 100 kB; the app sends larger records in batches). */
 const MAX_ITEMS_PER_REQUEST = 200;
+
+/** Credited Sparks entries per account: the same cap as the app's record (ExploreProgressRules.MaxPerList). */
+const MAX_SPARKS_ENTRIES = 500;
+
+/** Sparks reasons the import accepts → the activity whose configured reward is the most one entry can earn. */
+const REASON_ACTIVITY = {
+  game: 'game', bhakti_blast: 'game', cricket_quest: 'game',
+  puzzle: 'puzzle', jigsaw: 'puzzle', word_search: 'puzzle', guess_the_difference: 'puzzle',
+  learn: 'learn',
+};
 
 const code = z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,39}$/, 'Use a short lowercase code');
 const txId = z.string().uuid('Use a UUID transaction id');
@@ -82,7 +96,10 @@ async function importExplore(c, req) {
     if (b.mode !== undefined) await c.query('UPDATE profiles SET mode = ? WHERE id = ?', [b.mode, profile.id]);
   }
 
-  let imported = 0, creditedSparks = 0;
+  // a locking read: entries another call just committed count too
+  let sparksEntries = b.sparks.length ? Number((await c.query(
+    "SELECT COUNT(*) AS n FROM explore_import_items WHERE account_id = ? AND kind = 'sparks' AND status = 'credited' FOR UPDATE", [a.id]))[0].n) : 0;
+  let imported = 0, rejected = 0, creditedSparks = 0;
   for (const [kind, codeValue, itemId, amount, when, id] of rowsOf(b)) {
     const txId = id.toLowerCase();
     const r = await c.query(
@@ -90,35 +107,52 @@ async function importExplore(c, req) {
        VALUES (?,?,?,?,?,?,?,?)`,
       [txId, a.id, profile.id, kind, codeValue, itemId, amount, toSql(new Date(Date.parse(when)))]);
     if (!r.affectedRows) continue;
+    if (kind === 'sparks') {
+      const d = await decideSparksEntry(c, profile, { txId, reason: codeValue, amount, full: sparksEntries >= MAX_SPARKS_ENTRIES });
+      if (d.rejected) { rejected++; continue; }
+      sparksEntries++;
+      creditedSparks += d.credited;
+    }
     imported++;
-    if (kind === 'sparks') creditedSparks += await creditSparksEntry(c, profile.id, txId, codeValue, amount);
   }
   const total = rowsOf(b).length;
-  if (imported) await c.query('UPDATE explore_imports SET items = items + ? WHERE account_id = ?', [imported, a.id]);
+  if (imported + rejected) await c.query('UPDATE explore_imports SET items = items + ? WHERE account_id = ?', [imported + rejected, a.id]);
   return {
     profileId: profile.id,
     firstImport: first,
     imported,
-    duplicates: total - imported,
+    rejected,
+    duplicates: total - imported - rejected,
     credited: { sparks: creditedSparks },
     pending: await pendingSummary(c, profile.id),
   };
 }
 
+/** Stores and logs a rejected entry (ids and codes only, nothing personal). */
+async function reject(c, profileId, { txId, reason, amount }, why) {
+  await c.query("UPDATE explore_import_items SET status = 'rejected', reject_reason = ?, decided_at = UTC_TIMESTAMP() WHERE tx_id = ?", [why, txId]);
+  console.warn(`EXPLORE IMPORT REJECTED ${why} profile=${profileId} reason=${reason} amount=${amount} tx=${txId}`);
+  return { rejected: true, credited: 0 };
+}
+
 /**
- * An Explore Sparks entry → the profile's Sparks ledger (verified, type explore_import, the device's own transaction
- * id, so a later sync of the same entry is a duplicate). The entry becomes 'credited', or 'rejected' when its
- * transaction id was already used for a different Sparks transaction. Returns the Sparks credited.
+ * An Explore Sparks entry → rejected, or credited to the profile's Sparks ledger up to the configured reward (verified,
+ * type explore_import, the device's own transaction id, so a later sync of the same entry is a duplicate).
  */
-async function creditSparksEntry(c, profileId, txId, reason, amount) {
+async function decideSparksEntry(c, profile, e) {
+  if (e.reason.includes('quiz')) return reject(c, profile.id, e, 'quiz_not_allowed');
+  const activity = Object.hasOwn(REASON_ACTIVITY, e.reason) ? REASON_ACTIVITY[e.reason] : null;
+  if (!activity) return reject(c, profile.id, e, 'unknown_reason');
+  if (e.full) return reject(c, profile.id, e, 'too_many_entries');
+  const amount = Math.min(e.amount, await sparks.rewardFor(activity, effectiveAgeGroup(profile)));
+  if (amount < 1) return reject(c, profile.id, e, 'no_reward_set');
   try {
-    const r = await sparks.credit({ profileId, amount, type: 'explore_import', transactionId: txId, reference: `explore:${reason}`, note: 'Explore progress' }, c);
-    await c.query("UPDATE explore_import_items SET status = 'credited', decided_at = UTC_TIMESTAMP() WHERE tx_id = ?", [txId]);
-    return r.duplicate ? 0 : amount;
-  } catch (e) {
-    if (e.code !== 'TRANSACTION_ID_CONFLICT') throw e;
-    await c.query("UPDATE explore_import_items SET status = 'rejected', decided_at = UTC_TIMESTAMP() WHERE tx_id = ?", [txId]);
-    return 0;
+    const r = await sparks.credit({ profileId: profile.id, amount, type: 'explore_import', transactionId: e.txId, reference: `explore:${e.reason}`, note: 'Explore progress' }, c);
+    await c.query("UPDATE explore_import_items SET status = 'credited', decided_at = UTC_TIMESTAMP() WHERE tx_id = ?", [e.txId]);
+    return { rejected: false, credited: r.duplicate ? 0 : amount };
+  } catch (err) {
+    if (err.code !== 'TRANSACTION_ID_CONFLICT') throw err;
+    return reject(c, profile.id, e, 'transaction_id_conflict');
   }
 }
 
@@ -145,4 +179,4 @@ async function creditPendingImports(/* c, profileId */) {
   return { credited: 0, rejected: 0 };
 }
 
-module.exports = { MAX_ITEMS_PER_REQUEST, schema, importExplore, pendingSummary, creditPendingImports };
+module.exports = { MAX_ITEMS_PER_REQUEST, MAX_SPARKS_ENTRIES, REASON_ACTIVITY, schema, importExplore, pendingSummary, creditPendingImports };

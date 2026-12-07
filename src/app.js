@@ -55,6 +55,7 @@ function createApp() {
   api.use(require('./routes/home'));
   api.use(require('./routes/dressup'));        // /dressup/idols + /profiles/:id/dressup…
   api.use(require('./routes/questions'));      // /quiz-groups, /questions/sample, /questions/check
+  api.use(require('./routes/quizzes'));        // /quizzes, /quiz-sessions
   api.use('/auth', require('./routes/auth'));
   api.use('/me', require('./routes/account'));
   api.use('/profiles', require('./routes/profiles'));

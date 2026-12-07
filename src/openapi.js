@@ -36,7 +36,7 @@ module.exports = {
   },
   servers: [{ url: '/api/v1' }],
   tags: [
-    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Admin Dress Up' }, { name: 'Questions' }, { name: 'Admin Questions' }, { name: 'Parent PIN' },
+    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Admin Dress Up' }, { name: 'Questions' }, { name: 'Quizzes' }, { name: 'Admin Questions' }, { name: 'Parent PIN' },
     { name: 'Admin Auth' }, { name: 'Admin Management' }, { name: 'Admin Users' }, { name: 'Admin Moderation' }, { name: 'Admin Audit' }, { name: 'Admin Dashboard' }, { name: 'Admin Deletion Requests' }, { name: 'Referrals' }, { name: 'Admin Referrals' }, { name: 'Export' },
   ],
   components: {
@@ -79,8 +79,9 @@ module.exports = {
       }),
       SparksRewardConfig: obj({
         activities: { type: 'array', items: str() }, ageGroups: { type: 'array', items: obj({ key: str(), label: str() }) },
-        rewards: { type: 'array', items: ref('SparksReward') }, note: str({ example: 'Seeded values are defaults to be confirmed by Loyadham.' }),
+        rewards: { type: 'array', items: ref('SparksReward') }, note: str({ example: 'Seeded values are defaults to be confirmed by Loyadham.' }), quizRules: ref('QuizRules'),
       }),
+      QuizRules: obj({ minScorePercent: int({ minimum: 0, maximum: 100, default: 50 }), rewardsPerGroupPerDay: int({ minimum: 1, maximum: 100, default: 1, description: 'Sparks rewards per profile, quiz group and day (DASHBOARD_TIMEZONE)' }) }),
       SpinSegment: obj({ index: int({ description: '0-based position on the wheel' }), label: str({ nullable: true }), sparks: int({ minimum: 1 }) }),
       SpinStatus: obj({
         profileId: int(), available: bool(), nextAvailableAt: str({ format: 'date-time', description: 'When available: now. Otherwise 24 h after the last successful spin.' }),
@@ -345,21 +346,21 @@ module.exports = {
         'Independent account: goes into its own profile (`profileId` optional). Parent account: `profileId` of one of its children is required, from the parent area.',
         'The first call fixes the target profile and applies `avatarId` / `mode` to it; later calls (batches, retries) must name the same profile, otherwise 409 `EXPLORE_ALREADY_IMPORTED`.',
         'Each entry has a unique UUID `txId`: one already stored is counted in `duplicates`, never twice. At most 200 entries per call.',
-        '`sparks` entries are credited at once to the profile’s Sparks ledger (type explore_import, the entry’s `txId` as transaction id) and returned in `credited`. Purchases, scores and progress are stored as `pending_import` (Dress Up / Milestone 3). The nickname is not sent (it is pre-filled as the username and live-checked in Profile setup / Add child).',
+        '`sparks` entries are not trusted: a reason containing "quiz" or an unknown reason is rejected (counted in `rejected`; the call still answers 200), any other is capped at the Sparks config for its activity and the profile’s age group (game, bhakti_blast, cricket_quest; puzzle, jigsaw, word_search, guess_the_difference; learn), at most 500 per account. They are credited at once to the profile’s Sparks ledger (type explore_import, the entry’s `txId` as transaction id) and returned in `credited`. Purchases, scores and progress are stored as `pending_import` (Dress Up / Milestone 3). The nickname is not sent (it is pre-filled as the username and live-checked in Profile setup / Add child).',
       ].join('\n\n'),
       security: user,
       requestBody: body(obj({
         profileId: int({ description: 'Parent accounts: the child receiving the import.' }),
         avatarId: int({ minimum: 1, maximum: 16 }),
         mode: str({ enum: ['sanatan', 'satsang'] }),
-        sparks: { type: 'array', maxItems: 200, items: obj({ txId: str({ format: 'uuid' }), amount: int({ minimum: 1 }), reason: str({ example: 'quiz_correct' }), at: str({ format: 'date-time' }) }, ['txId', 'amount', 'reason', 'at']) },
+        sparks: { type: 'array', maxItems: 200, items: obj({ txId: str({ format: 'uuid' }), amount: int({ minimum: 1 }), reason: str({ example: 'puzzle' }), at: str({ format: 'date-time' }) }, ['txId', 'amount', 'reason', 'at']) },
         purchases: { type: 'array', maxItems: 200, items: obj({ txId: str({ format: 'uuid' }), itemId: str(), sparks: int({ minimum: 0 }), at: str({ format: 'date-time' }) }, ['txId', 'itemId', 'sparks', 'at']) },
         scores: { type: 'array', maxItems: 200, items: obj({ txId: str({ format: 'uuid' }), game: str({ example: 'quiz' }), itemId: str({ nullable: true }), score: int({ minimum: 0 }), at: str({ format: 'date-time' }) }, ['txId', 'game', 'score', 'at']) },
         progress: { type: 'array', maxItems: 200, items: obj({ txId: str({ format: 'uuid' }), area: str({ example: 'learn' }), itemId: str(), value: int({ minimum: 0 }), at: str({ format: 'date-time' }) }, ['txId', 'area', 'itemId', 'value', 'at']) },
       })),
       responses: {
         200: ok('Stored (or already stored)', obj({
-          profileId: int(), firstImport: bool(), imported: int(), duplicates: int(),
+          profileId: int(), firstImport: bool(), imported: int(), rejected: int({ description: 'Sparks entries refused by the rules above' }), duplicates: int(),
           credited: obj({ sparks: int({ description: 'Explore Sparks credited to the ledger by this call' }) }),
           pending: obj({ sparks: int({ description: 'Sum of Explore Sparks still pending (normally 0)' }), purchases: int(), scores: int(), progress: int() }),
         })),
@@ -713,9 +714,9 @@ module.exports = {
       get: op('Admin Sparks', 'Sparks per activity and per age group (Full Admin). Seeded values are defaults to be confirmed by Loyadham.', {
         security: admin, responses: { 200: ok('Config', ref('SparksRewardConfig')), ...errors(401, 403) } }),
       put: op('Admin Sparks', 'Change Sparks per activity / age group, no app release needed (Full Admin, audited as sparks.config_changed with each from → to)', {
-        description: 'Partial update: only the rows sent change; each activity + age group at most once; 0–10000 Sparks.',
-        security: admin, requestBody: body(obj({ rewards: { type: 'array', minItems: 1, items: obj({ activity: str({ enum: REWARD_ACTIVITIES }), ageGroup: str({ enum: AGE_GROUP_KEYS }), sparks: int({ minimum: 0, maximum: 10000 }) }, ['activity', 'ageGroup', 'sparks']) } }, ['rewards'])),
-        responses: { 200: ok('Saved', { allOf: [obj({ changed: { type: 'array', items: obj({ activity: str(), ageGroup: str(), from: int({ nullable: true }), to: int() }) } }), ref('SparksRewardConfig')] }), ...errors(400, 401, 403) } }),
+        description: 'Send rewards, quizRules or both. Partial update: only the rows sent change; each activity + age group at most once; 0–10000 Sparks.',
+        security: admin, requestBody: body(obj({ rewards: { type: 'array', minItems: 1, items: obj({ activity: str({ enum: REWARD_ACTIVITIES }), ageGroup: str({ enum: AGE_GROUP_KEYS }), sparks: int({ minimum: 0, maximum: 10000 }) }, ['activity', 'ageGroup', 'sparks']) }, quizRules: ref('QuizRules') })),
+        responses: { 200: ok('Saved', { allOf: [obj({ changed: { type: 'array', items: obj({ activity: str(), ageGroup: str(), from: int({ nullable: true }), to: int() }) }, quizRulesChanged: { type: 'array', items: obj({ rule: str(), from: int(), to: int() }) } }), ref('SparksRewardConfig')] }), ...errors(400, 401, 403) } }),
     },
     '/admin/home/spin-segments': {
       get: op('Admin Home', 'Daily Spin wheel with weights and chance % (Full Admin). Built-in defaults to be confirmed by Loyadham (isDefault).', {
@@ -854,6 +855,21 @@ module.exports = {
       description: 'optionIds: the chosen option (multiple_choice, true_false), every chosen option in any order (multi_select: right only when exactly the correct set), or every item in the player\'s order (arrange_order). Unknown / unpublished questions → correct: null, reason QUESTION_UNAVAILABLE (not counted). A graded answer counts in the question\'s basic stats at most once per question per IP per hour. Never awards Sparks (quiz Sparks: an authenticated, server-verified endpoint in chunk 3.2). Rate limited: 60 requests a minute per IP (429 RATE_LIMITED). ≤ 50 answers; each question once (400 DUPLICATE_QUESTION).',
       requestBody: body(obj({ answers: { type: 'array', minItems: 1, maxItems: 50, items: obj({ questionId: int(), optionIds: { type: 'array', maxItems: 8, items: int() } }, ['questionId', 'optionIds']) } }, ['answers'])),
       responses: { 200: ok('Results', obj({ total: int(), graded: int(), correctCount: int(), results: { type: 'array', items: obj({ questionId: int(), type: str(), correct: { type: 'boolean', nullable: true }, reason: str({ enum: ['QUESTION_UNAVAILABLE'] }), correctOptionIds: { type: 'array', items: int(), description: 'arrange_order: in the correct order' }, explanation: ref('Bilingual') }) } })), ...errors(400, 429) } }) },
+    // ---- Quizzes (Milestone 3, chunk 3.2) ----
+    '/quizzes': { get: op('Quizzes', 'Quiz groups with at least 5 usable questions for the playing profile’s age group', {
+      description: 'doneToday: the Sparks of this group were already earned today (DASHBOARD_TIMEZONE); it can still be played. Parent area (no active profile) → 403 PROFILE_NOT_ACTIVE.',
+      security: user, parameters: [{ name: 'mode', in: 'query', schema: str({ enum: ['sanatan', 'satsang'] }) }],
+      responses: { 200: ok('Quizzes', obj({ profileId: int(), ageGroup: str(), quizzes: { type: 'array', items: { allOf: [ref('QuizGroup'), obj({ questionCount: int(), doneToday: bool() })] } } })), ...errors(400, 401, 403) } }) },
+    '/quizzes/{groupId}/start': { post: op('Quizzes', 'Start a quiz: up to 10 random questions WITHOUT answers; valid for 30 minutes', {
+      description: '404 QUIZ_NOT_FOUND: unknown or inactive group, or fewer than 5 questions for this age group. Rate limited: 60 a minute per IP.',
+      security: user, parameters: [{ name: 'groupId', in: 'path', required: true, schema: int() }],
+      responses: { 201: ok('Started', obj({ sessionId: str({ format: 'uuid' }), quizGroup: ref('QuizGroup'), expiresAt: str({ format: 'date-time' }), total: int(), questions: { type: 'array', items: ref('AppQuestion') } })), ...errors(400, 401, 403, 404, 429) } }) },
+    '/quiz-sessions/{id}/submit': { post: op('Quizzes', 'Submit a quiz once: graded by the server; Sparks, right answers and explanations', {
+      description: 'optionIds as in POST /questions/check; a question left out is wrong. sparksEarned is 0 with a reason: LOW_SCORE, ALREADY_EARNED_TODAY (this quiz group, DASHBOARD_TIMEZONE day) or NO_REWARD_SET. Errors: 404 QUIZ_SESSION_NOT_FOUND (also another profile’s), 409 QUIZ_ALREADY_SUBMITTED / QUIZ_SESSION_EXPIRED, 400 DUPLICATE_QUESTION / QUESTION_NOT_IN_QUIZ. The first submitted quiz qualifies a pending referral. Rate limited: 60 a minute per IP.',
+      security: user, parameters: [{ name: 'id', in: 'path', required: true, schema: str({ format: 'uuid' }) }],
+      requestBody: body(obj({ answers: { type: 'array', maxItems: 10, items: obj({ questionId: int(), optionIds: { type: 'array', maxItems: 8, items: int() } }, ['questionId', 'optionIds']) } }, ['answers'])),
+      responses: { 200: ok('Graded', obj({ sessionId: str(), quizGroupId: int({ nullable: true }), score: obj({ correct: int(), total: int(), percent: int() }), sparksEarned: int(), reason: str({ nullable: true, enum: ['LOW_SCORE', 'ALREADY_EARNED_TODAY', 'NO_REWARD_SET', null] }), balance: ref('SparksBalance'),
+        results: { type: 'array', items: obj({ questionId: int(), type: str(), correct: bool(), yourOptionIds: { type: 'array', items: int() }, correctOptionIds: { type: 'array', items: int() }, correctAnswer: { type: 'array', items: ref('Bilingual') }, explanation: ref('Bilingual') }) } })), ...errors(400, 401, 403, 404, 409, 429) } }) },
     '/admin/questions': {
       get: op('Admin Questions', 'List questions with filters + paging (Full Admin + Content Editor); correct answers included', {
         description: 'difficulty, type, status and useIn take one value or several separated by commas. quizGroupId=none = questions without a group. search looks in the question, options, explanation, Written by (both languages) and the id.',
