@@ -45,9 +45,8 @@ For `arrange_order`, you can leave out every `correctPosition`; the items are th
 
 **Server is the authority.**
 - `GET /questions/sample` never sends `isCorrect`, `correctPosition`, the explanation or the correct order. Arrange items come shuffled.
-- `POST /questions/check` grades the answers. Only then does it return `correctOptionIds` and the explanation, and it counts the question's basic stats.
-- Both public endpoints allow **60 requests a minute per IP** each (then 429 `RATE_LIMITED`). An answer counts in the stats **at most once per question per IP per hour** (the IP is stored only as a hash).
-- `/questions/check` **never awards Sparks**. Quiz Sparks (chunk 3.2) come only from an authenticated, server-verified endpoint.
+- It allows **60 requests a minute per IP** (then 429 `RATE_LIMITED`).
+- Quizzes are graded only by `POST /quiz-sessions/:id/submit` (logged in), which awards the Sparks and counts each question's stats once per submit (unanswered = wrong).
 
 `<adminToken>` below is the admin token; log in first, as in `postman-admin-19nov.md`.
 
@@ -152,16 +151,15 @@ curl "http://localhost:3000/api/v1/quiz-groups?mode=sanatan"
 
 # random published questions WITHOUT answers: mode (required), ageGroup, quizGroup, difficulty, useIn=quizzes|games, count ≤ 50 (default 20)
 curl "http://localhost:3000/api/v1/questions/sample?mode=satsang&ageGroup=Bals/Balikas%20B&quizGroup=1&count=20"
-
-# grade: optionIds = the chosen option (MC, true/false), every chosen option (multi-select), or all items in the player's order (arrange)
-curl -X POST http://localhost:3000/api/v1/questions/check -H "Content-Type: application/json" \
-  -d '{"answers":[{"questionId":1,"optionIds":[1]},{"questionId":4,"optionIds":[14,12,13,11]}]}'
 ```
 
-The response looks like this (`correct: null` means the question is unknown or not published, and it is not counted):
+## App: quizzes (logged in, as the playing profile)
 
-```json
-{ "total": 2, "graded": 2, "correctCount": 1,
-  "results": [{ "questionId": 1, "type": "multiple_choice", "correct": true, "correctOptionIds": [1], "explanation": { "en": "…", "gu": "…" } },
-              { "questionId": 4, "type": "arrange_order", "correct": false, "correctOptionIds": [11, 12, 13, 14], "explanation": { "en": null, "gu": null } }] }
+```bash
+curl http://localhost:3000/api/v1/quizzes -H "Authorization: Bearer <childToken>"
+curl -X POST http://localhost:3000/api/v1/quizzes/1/start -H "Authorization: Bearer <childToken>"
+
+# optionIds = the chosen option (MC, true/false), every chosen option (multi-select), or all items in the player's order (arrange)
+curl -X POST http://localhost:3000/api/v1/quiz-sessions/<sessionId>/submit -H "Authorization: Bearer <childToken>" -H "Content-Type: application/json" \
+  -d '{"answers":[{"questionId":1,"optionIds":[1]},{"questionId":4,"optionIds":[14,12,13,11]}]}'
 ```

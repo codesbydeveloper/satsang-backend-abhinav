@@ -142,7 +142,7 @@ module.exports = {
         mode: str({ enum: ['sanatan', 'satsang'] }), quizGroupId: int({ nullable: true, description: 'A group of the same mode (400 QUIZ_GROUP_MODE_MISMATCH / QUIZ_GROUP_NOT_FOUND)' }),
         type: str({ enum: ['multiple_choice', 'multi_select', 'true_false', 'arrange_order'] }),
         textEn: str({ maxLength: 1000, nullable: true }), textGu: str({ maxLength: 1000, nullable: true }),
-        explanationEn: str({ maxLength: 2000, nullable: true }), explanationGu: str({ maxLength: 2000, nullable: true, description: 'Shown after answering (POST /questions/check)' }),
+        explanationEn: str({ maxLength: 2000, nullable: true }), explanationGu: str({ maxLength: 2000, nullable: true, description: 'Shown after the quiz (POST /quiz-sessions/{id}/submit)' }),
         difficulty: str({ enum: ['easy', 'medium', 'hard'] }), useIn: str({ enum: ['quizzes', 'games', 'both'], default: 'both' }),
         ageGroups: { type: 'array', items: str({ enum: AGE_GROUP_KEYS }), description: 'One or more age groups (publishing needs at least 1)' },
         options: { type: 'array', maxItems: 8, items: obj({ textEn: str({ maxLength: 500, nullable: true }), textGu: str({ maxLength: 500, nullable: true }), isCorrect: bool(), correctPosition: int({ minimum: 1, maximum: 8, nullable: true, description: 'arrange_order only; leave out on every item = the items are written in the correct order' }) }) },
@@ -156,7 +156,7 @@ module.exports = {
         languages: obj({ en: bool(), gu: bool() }, ['en', 'gu']), image: { ...ref('QuestionImage'), nullable: true }, imageFileName: str({ nullable: true }),
         writtenBy: str({ nullable: true }), notes: str({ nullable: true }), sample: bool({ description: 'Placeholder from npm run seed:questions-sample' }),
         publishProblems: { type: 'array', items: obj({ field: str(), message: str() }), description: 'What still stops publishing ([] = publishable)' },
-        stats: obj({ timesAnswered: int(), timesCorrect: int(), correctRate: { type: 'number', nullable: true } }),
+        stats: obj({ timesAnswered: int({ description: 'In submitted quizzes (unanswered = answered wrong)' }), timesCorrect: int(), correctRate: { type: 'number', nullable: true } }),
         createdBy: int({ nullable: true }), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }), publishedAt: str({ nullable: true }),
       }),
       AppQuestion: obj({
@@ -846,15 +846,11 @@ module.exports = {
       parameters: [{ name: 'mode', in: 'query', schema: str({ enum: ['sanatan', 'satsang'] }) }],
       responses: { 200: ok('Groups', obj({ quizGroups: { type: 'array', items: ref('QuizGroup') } })), ...errors(400) } }) },
     '/questions/sample': { get: op('Questions', 'Random published questions WITHOUT correct answers (public; Explore mode too)', {
-      description: 'Never sends isCorrect, correctPosition, the explanation or the correct order: arrange_order items come shuffled. Grade with POST /questions/check. Rate limited: 60 requests a minute per IP (429 RATE_LIMITED). useIn=quizzes (default) or games: questions marked for it or both. Questions of inactive quiz groups are left out; an inactive / unknown / other-mode quizGroup → 404 QUIZ_GROUP_NOT_FOUND. count ≤ 50; fewer come back when the bank has fewer.',
+      description: 'Never sends isCorrect, correctPosition, the explanation or the correct order: arrange_order items come shuffled. No grading here: quizzes are graded by POST /quiz-sessions/{id}/submit. Rate limited: 60 requests a minute per IP (429 RATE_LIMITED). useIn=quizzes (default) or games: questions marked for it or both. Questions of inactive quiz groups are left out; an inactive / unknown / other-mode quizGroup → 404 QUIZ_GROUP_NOT_FOUND. count ≤ 50; fewer come back when the bank has fewer.',
       parameters: [{ name: 'mode', in: 'query', required: true, schema: str({ enum: ['sanatan', 'satsang'] }) }, { name: 'ageGroup', in: 'query', schema: str({ enum: AGE_GROUP_KEYS }) },
         { name: 'quizGroup', in: 'query', schema: int() }, { name: 'difficulty', in: 'query', schema: str({ enum: ['easy', 'medium', 'hard'] }) },
         { name: 'useIn', in: 'query', schema: str({ enum: ['quizzes', 'games'], default: 'quizzes' }) }, { name: 'count', in: 'query', schema: int({ minimum: 1, maximum: 50, default: 20 }) }],
       responses: { 200: ok('Questions', obj({ requested: int(), count: int(), questions: { type: 'array', items: ref('AppQuestion') } })), ...errors(400, 404, 429) } }) },
-    '/questions/check': { post: op('Questions', 'Grade answers on the server (the authority); returns the right answers and explanations only now', {
-      description: 'optionIds: the chosen option (multiple_choice, true_false), every chosen option in any order (multi_select: right only when exactly the correct set), or every item in the player\'s order (arrange_order). Unknown / unpublished questions → correct: null, reason QUESTION_UNAVAILABLE (not counted). A graded answer counts in the question\'s basic stats at most once per question per IP per hour. Never awards Sparks (quiz Sparks: an authenticated, server-verified endpoint in chunk 3.2). Rate limited: 60 requests a minute per IP (429 RATE_LIMITED). ≤ 50 answers; each question once (400 DUPLICATE_QUESTION).',
-      requestBody: body(obj({ answers: { type: 'array', minItems: 1, maxItems: 50, items: obj({ questionId: int(), optionIds: { type: 'array', maxItems: 8, items: int() } }, ['questionId', 'optionIds']) } }, ['answers'])),
-      responses: { 200: ok('Results', obj({ total: int(), graded: int(), correctCount: int(), results: { type: 'array', items: obj({ questionId: int(), type: str(), correct: { type: 'boolean', nullable: true }, reason: str({ enum: ['QUESTION_UNAVAILABLE'] }), correctOptionIds: { type: 'array', items: int(), description: 'arrange_order: in the correct order' }, explanation: ref('Bilingual') }) } })), ...errors(400, 429) } }) },
     // ---- Quizzes (Milestone 3, chunk 3.2) ----
     '/quizzes': { get: op('Quizzes', 'Quiz groups with at least 5 usable questions for the playing profile’s age group', {
       description: 'doneToday: the Sparks of this group were already earned today (game day, America/New_York); it can still be played. Parent area (no active profile) → 403 PROFILE_NOT_ACTIVE.',
@@ -865,7 +861,7 @@ module.exports = {
       security: user, parameters: [{ name: 'groupId', in: 'path', required: true, schema: int() }],
       responses: { 201: ok('Started', obj({ sessionId: str({ format: 'uuid' }), quizGroup: ref('QuizGroup'), expiresAt: str({ format: 'date-time' }), total: int(), questions: { type: 'array', items: ref('AppQuestion') } })), ...errors(400, 401, 403, 404, 429) } }) },
     '/quiz-sessions/{id}/submit': { post: op('Quizzes', 'Submit a quiz once: graded by the server; Sparks, right answers and explanations', {
-      description: 'optionIds as in POST /questions/check; a question left out is wrong. sparksEarned is 0 with a reason: LOW_SCORE, ALREADY_EARNED_TODAY (this quiz group, America/New_York game day) or NO_REWARD_SET. Errors: 404 QUIZ_SESSION_NOT_FOUND (also another profile’s), 409 QUIZ_ALREADY_SUBMITTED / QUIZ_SESSION_EXPIRED, 400 DUPLICATE_QUESTION / QUESTION_NOT_IN_QUIZ. The first quiz with every question answered (any score) qualifies a pending referral. Rate limited: 60 a minute per IP.',
+      description: 'optionIds: the chosen option (multiple_choice, true_false), every chosen option in any order (multi_select: right only when exactly the correct set), or every item in the player’s order (arrange_order). A question left out is wrong. Each question counts once in its stats. sparksEarned is 0 with a reason: LOW_SCORE, ALREADY_EARNED_TODAY (this quiz group, America/New_York game day) or NO_REWARD_SET. Errors: 404 QUIZ_SESSION_NOT_FOUND (also another profile’s), 409 QUIZ_ALREADY_SUBMITTED / QUIZ_SESSION_EXPIRED, 400 DUPLICATE_QUESTION / QUESTION_NOT_IN_QUIZ. The first quiz with every question answered (any score) qualifies a pending referral. Rate limited: 60 a minute per IP.',
       security: user, parameters: [{ name: 'id', in: 'path', required: true, schema: str({ format: 'uuid' }) }],
       requestBody: body(obj({ answers: { type: 'array', maxItems: 10, items: obj({ questionId: int(), optionIds: { type: 'array', maxItems: 8, items: int() } }, ['questionId', 'optionIds']) } }, ['answers'])),
       responses: { 200: ok('Graded', obj({ sessionId: str(), quizGroupId: int({ nullable: true }), score: obj({ correct: int(), total: int(), percent: int() }), sparksEarned: int(), reason: str({ nullable: true, enum: ['LOW_SCORE', 'ALREADY_EARNED_TODAY', 'NO_REWARD_SET', null] }), balance: ref('SparksBalance'),

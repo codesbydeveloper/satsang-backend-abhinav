@@ -109,6 +109,15 @@ async function submit(profileId, sessionId, answers, now = new Date()) {
       [toSql(now), day, correct, completed ? 1 : 0, earned ? 1 : 0, earned, s.id]);
     if (firstCompleted) await referrals.onFirstQuizCompleted(profileId, c);   // the friend who referred this account gets their Sparks
 
+    // Question stats (Admin Panel: times answered, % correct): each question once per submit, unanswered = wrong. Last,
+    // and in id order, so these shared rows are locked briefly and never deadlock; a question deleted meanwhile is skipped.
+    for (const r of [...results].sort((x, y) => x.questionId - y.questionId)) {
+      await c.query(`INSERT INTO question_stats (question_id, times_answered, times_correct, last_answered_at)
+        SELECT id, 1, ?, ? FROM questions WHERE id = ?
+        ON DUPLICATE KEY UPDATE times_answered = times_answered + 1, times_correct = times_correct + VALUES(times_correct), last_answered_at = VALUES(last_answered_at)`,
+      [r.correct ? 1 : 0, toSql(now), r.questionId]);
+    }
+
     return {
       sessionId: s.id, quizGroupId: s.quiz_group_id == null ? null : Number(s.quiz_group_id),
       score: { correct, total: key.length, percent: Math.round((correct / key.length) * 100) },

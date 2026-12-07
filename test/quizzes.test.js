@@ -343,6 +343,44 @@ test('Sparks and submit are one transaction: a failure undoes both and the quiz 
   assert.equal((await submit(kid, s.sessionId, answers)).body.sparksEarned, 20);
 });
 
+test('question stats: each question once per submit (unanswered = wrong), nothing on start, double or failed submits', async (t) => {
+  const A = bearer((await h.adminLogin(await h.makeAdmin('boss@example.org'))).token);
+  const stats = async (id) => (await api().get(`/api/v1/admin/questions/${id}`).set(A)).body.question.stats;
+  const [g] = await groups();
+  const ids = await addQuestions(g, 5);
+  const { kids: [kid] } = await family();
+  const s = (await start(kid, g)).body;
+  for (const id of ids) assert.deepEqual(await stats(id), { timesAnswered: 0, timesCorrect: 0, correctRate: null });
+
+  // a failed submit counts nothing
+  t.mock.method(console, 'error', () => {});
+  const broken = t.mock.method(referrals, 'onFirstQuizCompleted', async () => { throw new Error('boom'); });
+  assert.equal((await submit(kid, s.sessionId, await answersFor(s, 5))).status, 500);
+  broken.mock.restore();
+
+  // one unanswered, one multi-select with only part of the set (wrong), the others right
+  const all = await answersFor(s, 5);
+  const typeOf = (a) => s.questions.find((q) => q.id === a.questionId).type;
+  const multi = all.find((a) => typeOf(a) === 'multi_select');
+  multi.optionIds = multi.optionIds.slice(0, 1);
+  const skipped = all.find((a) => typeOf(a) === 'true_false');
+  const answers = all.filter((a) => a !== skipped);
+  const both = await Promise.all([submit(kid, s.sessionId, answers), submit(kid, s.sessionId, answers)]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await submit(kid, s.sessionId, answers)).status, 409);
+  for (const id of ids) {
+    const right = id !== skipped.questionId && id !== multi.questionId ? 1 : 0;
+    assert.deepEqual(await stats(id), { timesAnswered: 1, timesCorrect: right, correctRate: right }, `question ${id}`);
+  }
+
+  // the next quiz adds to them; a question deleted during the quiz does not break the submit
+  const s2 = (await start(kid, g)).body;
+  const a2 = await answersFor(s2, 5);
+  await h.query('DELETE FROM questions WHERE id = ?', [ids[0]]);
+  assert.equal((await submit(kid, s2.sessionId, a2)).body.score.correct, 5);
+  assert.deepEqual(await stats(skipped.questionId), { timesAnswered: 2, timesCorrect: 1, correctRate: 0.5 });
+});
+
 test('quiz rules in the Sparks config: defaults, change (audited), validation, effect', async () => {
   const A = bearer((await h.adminLogin(await h.makeAdmin('boss@example.org'))).token);
   const URL = '/api/v1/admin/sparks/config';

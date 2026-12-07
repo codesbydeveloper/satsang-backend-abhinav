@@ -490,12 +490,12 @@ test('export: the template columns, UTF-8 BOM; export → import round trip give
 
 // ---------------------------------------------------------------- app API
 
-test('app: sample never sends correct answers (nor explanation or the arrange order); check grades on the server and counts stats', async () => {
+test('app: sample never sends correct answers (nor explanation or the arrange order); POST /questions/check is gone', async () => {
   const auth = await admin();
   const sabha = await groupId('satsang', 'Sabha 1-10');
   const m = await published(auth, mc({ quizGroupId: sabha, explanationEn: 'He founded it.', explanationGu: 'તેમણે સ્થાપના કરી.' }));
-  const s = await published(auth, multi());
-  const t = await published(auth, tf());
+  await published(auth, multi());
+  await published(auth, tf());
   const a = await published(auth, arrange({ options: Array.from({ length: 6 }, (_x, i) => OPT(`Step ${i + 1}`, `પગલું ${i + 1}`, { correctPosition: i + 1 })) }));
   await create(auth, mc({ textEn: 'Draft only?', textGu: 'ફક્ત ડ્રાફ્ટ?' }));                                     // never served
   const archived = await published(auth, mc({ textEn: 'Old?', textGu: 'જૂનો?' }));
@@ -530,31 +530,9 @@ test('app: sample never sends correct answers (nor explanation or the arrange or
   const groups = await api().get('/api/v1/quiz-groups?mode=satsang');
   assert.ok(!groups.body.quizGroups.some((g) => g.id === sabha));
 
-  // check
-  const ids = (q, f) => q.options.filter(f).map((o) => o.id);
-  const check = await api().post('/api/v1/questions/check').send({ answers: [
-    { questionId: m.id, optionIds: ids(m, (o) => o.isCorrect) },
-    { questionId: s.id, optionIds: ids(s, (o) => o.isCorrect).slice(0, 1) },          // only one of two → wrong
-    { questionId: t.id, optionIds: ids(t, (o) => !o.isCorrect) },
-    { questionId: a.id, optionIds: right },
-    { questionId: archived.id, optionIds: [1] },
-    { questionId: 999999, optionIds: [1] },
-  ] });
-  assert.equal(check.status, 200, JSON.stringify(check.body));
-  assert.deepEqual([check.body.total, check.body.graded, check.body.correctCount], [6, 4, 2]);
-  assert.deepEqual(check.body.results.map((r) => r.correct), [true, false, false, true, null, null]);
-  assert.deepEqual(check.body.results[0].explanation, { en: 'He founded it.', gu: 'તેમણે સ્થાપના કરી.' });
-  assert.deepEqual(check.body.results[1].correctOptionIds, ids(s, (o) => o.isCorrect));
-  assert.deepEqual(check.body.results[3].correctOptionIds, right);
-  assert.equal(check.body.results[4].reason, 'QUESTION_UNAVAILABLE');
-  // the multi-select in any order is right; the arrange in another order is wrong
-  const again = await api().post('/api/v1/questions/check').send({ answers: [
-    { questionId: s.id, optionIds: ids(s, (o) => o.isCorrect).reverse() }, { questionId: a.id, optionIds: [...right].reverse() }] });
-  assert.deepEqual(again.body.results.map((r) => r.correct), [true, false]);
-  assert.equal((await api().post('/api/v1/questions/check').send({ answers: [{ questionId: m.id, optionIds: [] }, { questionId: m.id, optionIds: [] }] })).body.error.code, 'DUPLICATE_QUESTION');
-  // stats: the same IP answered twice within the hour → counted once (the first, wrong answer)
-  const stat = (await api().get(`/api/v1/admin/questions/${s.id}`).set(auth)).body.question.stats;
-  assert.deepEqual(stat, { timesAnswered: 1, timesCorrect: 0, correctRate: 0 });
+  // removed: it gave quiz answers away (grading: POST /quiz-sessions/:id/submit)
+  assert.equal((await api().post('/api/v1/questions/check').send({ answers: [{ questionId: m.id, optionIds: [1] }] })).status, 404);
+  assert.equal((await api().get('/api-docs.json')).body.paths['/questions/check'], undefined);
 });
 
 // ---------------------------------------------------------------- roles, delete, groups
@@ -630,65 +608,18 @@ test('seed:questions-sample: 10 bilingual, publishable placeholder questions per
   assert.deepEqual(await removeSamples(), { removed: 20 });
 });
 
-// ---------------------------------------------------------------- public endpoints: rate limits, stats per IP, no Sparks
+// ---------------------------------------------------------------- public endpoint: rate limit
 
-test('stats: an answer counts at most once per question per IP per hour (IP stored only as a hash); check never awards Sparks', async () => {
-  const auth = await admin();
-  const q = await published(auth, mc());
-  const right = q.options.find((o) => o.isCorrect).id;
-  const answer = (ip, optionIds = [right]) => api().post('/api/v1/questions/check').set('X-Forwarded-For', ip).send({ answers: [{ questionId: q.id, optionIds }] });
-  const stats = async () => (await api().get(`/api/v1/admin/questions/${q.id}`).set(auth)).body.question.stats;
-
-  assert.equal((await answer('203.0.113.10')).body.results[0].correct, true);
-  assert.equal((await answer('203.0.113.10')).status, 200);                    // still graded…
-  assert.equal((await answer('203.0.113.10', [right + 1])).body.results[0].correct, false);
-  assert.deepEqual(await stats(), { timesAnswered: 1, timesCorrect: 1, correctRate: 1 });   // …but counted once
-  await answer('203.0.113.11', [right + 1]);                                     // another IP counts
-  assert.deepEqual(await stats(), { timesAnswered: 2, timesCorrect: 1, correctRate: 0.5 });
-
-  const seen = await h.query('SELECT * FROM question_stat_seen');
-  assert.equal(seen.length, 2);
-  assert.ok(seen.every((r) => /^[0-9a-f]{64}$/.test(r.ip_hash) && !r.ip_hash.includes('203')));
-  // an hour later the same IP counts again
-  await h.query('UPDATE question_stat_seen SET last_counted_at = UTC_TIMESTAMP() - INTERVAL 61 MINUTE');
-  await answer('203.0.113.10');
-  assert.deepEqual(await stats(), { timesAnswered: 3, timesCorrect: 2, correctRate: 0.667 });
-  // rows older than a day are cleaned up by the endpoint
-  await h.query('UPDATE question_stat_seen SET last_counted_at = UTC_TIMESTAMP() - INTERVAL 25 HOUR');
-  await answer('203.0.113.12');
-  assert.equal((await h.query('SELECT COUNT(*) AS n FROM question_stat_seen'))[0].n, 1);
-
-  // a logged-in player checking answers gets no Sparks (quiz Sparks: chunk 3.2, authenticated + server-verified only)
-  const user = await h.adultLogin();
-  const before = (await api().get(`/api/v1/profiles/${user.profiles[0].id}/sparks`).set(bearer(user.accessToken))).body;
-  const ledger = async () => Number((await h.query('SELECT COUNT(*) AS n FROM sparks_transactions'))[0].n);
-  const rowsBefore = await ledger();
-  const r = await api().post('/api/v1/questions/check').set(bearer(user.accessToken)).send({ answers: [{ questionId: q.id, optionIds: [right] }] });
-  assert.equal(r.status, 200);
-  assert.ok(!JSON.stringify(r.body).toLowerCase().includes('spark'));
-  const afterBal = (await api().get(`/api/v1/profiles/${user.profiles[0].id}/sparks`).set(bearer(user.accessToken))).body;
-  assert.deepEqual(afterBal, before);
-  assert.equal(await ledger(), rowsBefore);
-});
-
-test('rate limits: /questions/sample and /questions/check allow 60 requests a minute per IP each, then 429 RATE_LIMITED', async () => {
+test('rate limit: /questions/sample allows 60 requests a minute per IP, then 429 RATE_LIMITED', async () => {
   rateLimits.testing.enabled = true;
   try {
     const sample = (ip) => api().get('/api/v1/questions/sample?mode=satsang').set('X-Forwarded-For', ip);
-    const check = (ip) => api().post('/api/v1/questions/check').set('X-Forwarded-For', ip).send({ answers: [{ questionId: 999999, optionIds: [1] }] });
-    for (const [call, ip] of [[sample, '198.51.100.21'], [check, '198.51.100.22']]) {
-      for (let i = 0; i < 60; i++) {
-        const r = await call(ip);
-        assert.equal(r.status, 200, `request ${i + 1}`);
-      }
-      const blocked = await call(ip);
-      assert.equal(blocked.status, 429);
-      assert.equal(blocked.body.error.code, 'RATE_LIMITED');
-      assert.ok(blocked.headers.ratelimit || blocked.headers['ratelimit-policy']);
-      assert.equal((await call('198.51.100.99')).status, 200);   // another IP is not affected
-    }
-    // the two limits are separate: the IP blocked on /sample can still check
-    assert.equal((await check('198.51.100.21')).status, 200);
+    for (let i = 0; i < 60; i++) assert.equal((await sample('198.51.100.21')).status, 200, `request ${i + 1}`);
+    const blocked = await sample('198.51.100.21');
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.body.error.code, 'RATE_LIMITED');
+    assert.ok(blocked.headers.ratelimit || blocked.headers['ratelimit-policy']);
+    assert.equal((await sample('198.51.100.99')).status, 200);   // another IP is not affected
   } finally {
     rateLimits.testing.enabled = false;
   }
