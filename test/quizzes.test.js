@@ -9,7 +9,7 @@ const config = require('../src/config');
 const Q = require('../src/utils/questions');
 const { tx } = require('../src/db');
 const rateLimits = require('../src/middleware/rateLimit');
-const { dateIn } = require('../src/utils/time');
+const { etDate } = require('../src/utils/time');
 const referrals = require('../src/utils/referrals');
 const svc = require('../src/services/quizzes');
 
@@ -68,7 +68,8 @@ async function answersFor(started, right) {
   const out = [];
   for (const [i, q] of started.questions.entries()) {
     const ids = Q.correctIds((await Q.loadQuestion(q.id)).q);
-    out.push({ questionId: q.id, optionIds: i < right ? ids : (q.type === 'arrange_order' ? [...ids].reverse() : []) });
+    const wrong = q.type === 'arrange_order' ? [...ids].reverse() : [q.options.find((o) => !ids.includes(o.id)).id];
+    out.push({ questionId: q.id, optionIds: i < right ? ids : wrong });
   }
   return out;
 }
@@ -239,7 +240,7 @@ test('low score: below 50% = 0 Sparks; exactly 50% earns', async () => {
   assert.deepEqual([half.score.percent, half.sparksEarned, half.reason], [50, 20, null]);
 });
 
-test('Sparks once per quiz group, profile and day (DASHBOARD_TIMEZONE)', async () => {
+test('Sparks once per quiz group, profile and game day', async () => {
   const [g1, g2] = await groups();
   await addQuestions(g1, 5);
   await addQuestions(g2, 5);
@@ -249,7 +250,7 @@ test('Sparks once per quiz group, profile and day (DASHBOARD_TIMEZONE)', async (
   assert.deepEqual([again.sparksEarned, again.reason], [0, 'ALREADY_EARNED_TODAY']);
   assert.equal((await play(kid, g2, 5)).sparksEarned, 20, 'another quiz group');
   assert.equal((await play(sibling, g1, 5)).sparksEarned, 20, 'another child');
-  assert.equal(String((await h.query('SELECT quiz_day FROM quiz_sessions LIMIT 1'))[0].quiz_day), dateIn(config.dashboardTimeZone));
+  assert.equal(String((await h.query('SELECT quiz_day FROM quiz_sessions LIMIT 1'))[0].quiz_day), etDate());
 
   // two quizzes of one group submitted together: one reward
   await h.query('UPDATE quiz_sessions SET quiz_day = quiz_day - INTERVAL 1 DAY');   // yesterday: earns again
@@ -259,7 +260,7 @@ test('Sparks once per quiz group, profile and day (DASHBOARD_TIMEZONE)', async (
   assert.deepEqual(both.map((r) => r.body.sparksEarned).sort((x, y) => x - y), [0, 20]);
 });
 
-test('the day changes at midnight in DASHBOARD_TIMEZONE, not UTC', async (t) => {
+test('the day changes at midnight in New York (DST-aware, as streaks), not in UTC or DASHBOARD_TIMEZONE', async (t) => {
   const tz = config.dashboardTimeZone;
   t.after(() => { config.dashboardTimeZone = tz; });
   config.dashboardTimeZone = 'Asia/Kolkata';
@@ -272,9 +273,15 @@ test('the day changes at midnight in DASHBOARD_TIMEZONE, not UTC', async (t) => 
     const s = await svc.start(profile, g, now);
     return (await svc.submit(kid.id, s.sessionId, await answersFor(s, 5), now)).sparksEarned;
   };
-  assert.equal(await at('2026-12-07T18:00:00Z'), 20);   // 7 Dec 23:30 IST
-  assert.equal(await at('2026-12-07T18:29:00Z'), 0);    // 7 Dec 23:59 IST
-  assert.equal(await at('2026-12-07T18:31:00Z'), 20);   // 8 Dec 00:01 IST, same UTC day
+  // winter (UTC-5): the day is 05:00Z to 05:00Z
+  assert.equal(await at('2026-12-07T18:00:00Z'), 20);   // 7 Dec 13:00 New York (23:30 in India)
+  assert.equal(await at('2026-12-07T18:31:00Z'), 0);    // midnight in India: the same game day
+  assert.equal(await at('2026-12-08T04:59:00Z'), 0);    // 7 Dec 23:59 New York (a new UTC day)
+  assert.equal(await at('2026-12-08T05:01:00Z'), 20);   // 8 Dec 00:01 New York
+  // summer (UTC-4)
+  assert.equal(await at('2026-07-08T03:58:00Z'), 20);   // 7 Jul 23:58 New York
+  assert.equal(await at('2026-07-08T03:59:00Z'), 0);
+  assert.equal(await at('2026-07-08T04:01:00Z'), 20);   // 8 Jul 00:01 New York
 });
 
 test('an admin edit during the quiz does not change the grading', async () => {
@@ -291,7 +298,7 @@ test('an admin edit during the quiz does not change the grading', async () => {
   assert.equal((await submit(kid, s.sessionId, answers)).body.score.correct, 5);
 });
 
-test('referral hook: called once, on the first completed quiz; the referrer gets their 50', async (t) => {
+test('referral hook: called once, on the first quiz with every question answered; the referrer gets their 50', async (t) => {
   const friend = await h.adultLogin('friend@example.org', 'friend_1');
   const friendAuth = bearer(friend.accessToken);
   const code = (await api().get('/api/v1/me/referral').set(friendAuth)).body.code;
@@ -306,12 +313,19 @@ test('referral hook: called once, on the first completed quiz; the referrer gets
   const hook = t.mock.method(referrals, 'onFirstQuizCompleted');
   await start(kid, g);
   assert.equal(hook.mock.callCount(), 0, 'starting is not completing');
-  await play(kid, g, 0);   // completed, whatever the score
+  // incomplete quizzes do not count: one left out, one empty, one with an option of no question
+  for (const spoil of [(a) => a.slice(1), (a) => [{ ...a[0], optionIds: [] }, ...a.slice(1)], (a) => [{ ...a[0], optionIds: [99999999] }, ...a.slice(1)], () => []]) {
+    const s = (await start(kid, g)).body;
+    assert.equal((await submit(kid, s.sessionId, spoil(await answersFor(s, 5)))).status, 200);
+  }
+  assert.equal(hook.mock.callCount(), 0, 'not every question answered');
+  assert.equal(await balance(friendProfile), before);
+  assert.equal((await play(kid, g, 0)).score.correct, 0);   // every question answered, all wrong
   assert.equal(hook.mock.callCount(), 1);
   assert.equal(Number(hook.mock.calls[0].arguments[0]), Number(kid.id));
   assert.equal(await balance(friendProfile), before + 50);
   await play(kid, g, 5);
-  assert.equal(hook.mock.callCount(), 1, 'only the first quiz');
+  assert.equal(hook.mock.callCount(), 1, 'only the first completed quiz');
   assert.equal(await balance(friendProfile), before + 50);
 });
 

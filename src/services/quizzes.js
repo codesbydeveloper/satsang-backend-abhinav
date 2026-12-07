@@ -1,8 +1,7 @@
 const crypto = require('crypto');
-const config = require('../config');
 const { query, tx } = require('../db');
 const { badRequest, conflict, notFound } = require('../utils/errors');
-const { toSql, addMinutes, fromSql, dateIn } = require('../utils/time');
+const { toSql, addMinutes, fromSql, etDate } = require('../utils/time');
 const { effectiveAgeGroup } = require('../utils/profiles');
 const { readSettings, QUIZ_SETTINGS } = require('../utils/appSettings');
 const referrals = require('../utils/referrals');
@@ -14,13 +13,12 @@ const sparks = require('./sparks');
  * questions, keeps the answer key in the session and grades; this is the ONLY place that awards quiz Sparks.
  *
  * Sparks = rewardFor('quiz', age group) when the score reaches quiz_min_score_percent and the profile has had fewer
- * than quiz_rewards_per_group_per_day rewards for this group today (calendar day in DASHBOARD_TIMEZONE).
+ * than quiz_rewards_per_group_per_day rewards for this group today (game day: America/New_York, as streaks).
  */
 const MIN_QUESTIONS = 5;
 const MAX_QUESTIONS = 10;
 const SESSION_MINUTES = 30;
 
-const quizDay = (now) => dateIn(config.dashboardTimeZone, now);
 const rulesView = (s) => ({ minScorePercent: s.quiz_min_score_percent, rewardsPerGroupPerDay: s.quiz_rewards_per_group_per_day });
 const getRules = async (c) => rulesView(await readSettings(QUIZ_SETTINGS, c));
 
@@ -35,7 +33,7 @@ async function list(profile, { mode = null } = {}, now = new Date()) {
     `SELECT g.id, g.mode, g.name_en, g.name_gu, g.group_type, g.sort_order, COUNT(*) AS n ${USABLE} ${mode ? 'AND g.mode = ?' : ''}
      GROUP BY g.id HAVING n >= ? ORDER BY g.mode, g.sort_order, g.id`, [ageGroup, ...(mode ? [mode] : []), MIN_QUESTIONS]);
   const done = await query('SELECT quiz_group_id AS id, COUNT(*) AS n FROM quiz_sessions WHERE profile_id = ? AND quiz_day = ? AND rewarded = 1 GROUP BY quiz_group_id',
-    [profile.id, quizDay(now)]);
+    [profile.id, etDate(now)]);
   const { rewardsPerGroupPerDay } = await getRules();
   return {
     profileId: Number(profile.id), ageGroup,
@@ -91,10 +89,12 @@ async function submit(profileId, sessionId, answers, now = new Date()) {
     const correct = results.filter((r) => r.correct).length;
 
     const rules = await getRules(c);
-    const day = quizDay(now);
+    const day = etDate(now);
     const rewardsToday = Number((await c.query('SELECT COUNT(*) AS n FROM quiz_sessions WHERE profile_id = ? AND quiz_group_id <=> ? AND quiz_day = ? AND rewarded = 1',
       [profileId, s.quiz_group_id, day]))[0].n);
-    const firstQuiz = !(await c.query('SELECT id FROM quiz_sessions WHERE profile_id = ? AND submitted_at IS NOT NULL LIMIT 1', [profileId]))[0];
+    // completed = every question answered with at least one of its own options, right or wrong
+    const completed = key.every((q) => (given.get(q.id) || []).some((id) => q.options.some((o) => o.id === id)));
+    const firstCompleted = completed && !(await c.query('SELECT id FROM quiz_sessions WHERE profile_id = ? AND completed = 1 LIMIT 1', [profileId]))[0];
 
     let reason = null;
     let earned = 0;
@@ -105,9 +105,9 @@ async function submit(profileId, sessionId, answers, now = new Date()) {
       if (!earned) reason = 'NO_REWARD_SET';
     }
     if (earned) await sparks.credit({ profileId, amount: earned, type: 'quiz', transactionId: `quiz-${s.id}`, reference: `quiz-group:${s.quiz_group_id}` }, c);
-    await c.query('UPDATE quiz_sessions SET submitted_at = ?, quiz_day = ?, correct_count = ?, rewarded = ?, sparks_earned = ? WHERE id = ?',
-      [toSql(now), day, correct, earned ? 1 : 0, earned, s.id]);
-    if (firstQuiz) await referrals.onFirstQuizCompleted(profileId, c);   // the friend who referred this account gets their Sparks
+    await c.query('UPDATE quiz_sessions SET submitted_at = ?, quiz_day = ?, correct_count = ?, completed = ?, rewarded = ?, sparks_earned = ? WHERE id = ?',
+      [toSql(now), day, correct, completed ? 1 : 0, earned ? 1 : 0, earned, s.id]);
+    if (firstCompleted) await referrals.onFirstQuizCompleted(profileId, c);   // the friend who referred this account gets their Sparks
 
     return {
       sessionId: s.id, quizGroupId: s.quiz_group_id == null ? null : Number(s.quiz_group_id),

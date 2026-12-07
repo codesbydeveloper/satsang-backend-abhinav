@@ -81,7 +81,7 @@ module.exports = {
         activities: { type: 'array', items: str() }, ageGroups: { type: 'array', items: obj({ key: str(), label: str() }) },
         rewards: { type: 'array', items: ref('SparksReward') }, note: str({ example: 'Seeded values are defaults to be confirmed by Loyadham.' }), quizRules: ref('QuizRules'),
       }),
-      QuizRules: obj({ minScorePercent: int({ minimum: 0, maximum: 100, default: 50 }), rewardsPerGroupPerDay: int({ minimum: 1, maximum: 100, default: 1, description: 'Sparks rewards per profile, quiz group and day (DASHBOARD_TIMEZONE)' }) }),
+      QuizRules: obj({ minScorePercent: int({ minimum: 0, maximum: 100, default: 50 }), rewardsPerGroupPerDay: int({ minimum: 1, maximum: 100, default: 1, description: 'Sparks rewards per profile, quiz group and game day (America/New_York)' }) }),
       SpinSegment: obj({ index: int({ description: '0-based position on the wheel' }), label: str({ nullable: true }), sparks: int({ minimum: 1 }) }),
       SpinStatus: obj({
         profileId: int(), available: bool(), nextAvailableAt: str({ format: 'date-time', description: 'When available: now. Otherwise 24 h after the last successful spin.' }),
@@ -857,7 +857,7 @@ module.exports = {
       responses: { 200: ok('Results', obj({ total: int(), graded: int(), correctCount: int(), results: { type: 'array', items: obj({ questionId: int(), type: str(), correct: { type: 'boolean', nullable: true }, reason: str({ enum: ['QUESTION_UNAVAILABLE'] }), correctOptionIds: { type: 'array', items: int(), description: 'arrange_order: in the correct order' }, explanation: ref('Bilingual') }) } })), ...errors(400, 429) } }) },
     // ---- Quizzes (Milestone 3, chunk 3.2) ----
     '/quizzes': { get: op('Quizzes', 'Quiz groups with at least 5 usable questions for the playing profile’s age group', {
-      description: 'doneToday: the Sparks of this group were already earned today (DASHBOARD_TIMEZONE); it can still be played. Parent area (no active profile) → 403 PROFILE_NOT_ACTIVE.',
+      description: 'doneToday: the Sparks of this group were already earned today (game day, America/New_York); it can still be played. Parent area (no active profile) → 403 PROFILE_NOT_ACTIVE.',
       security: user, parameters: [{ name: 'mode', in: 'query', schema: str({ enum: ['sanatan', 'satsang'] }) }],
       responses: { 200: ok('Quizzes', obj({ profileId: int(), ageGroup: str(), quizzes: { type: 'array', items: { allOf: [ref('QuizGroup'), obj({ questionCount: int(), doneToday: bool() })] } } })), ...errors(400, 401, 403) } }) },
     '/quizzes/{groupId}/start': { post: op('Quizzes', 'Start a quiz: up to 10 random questions WITHOUT answers; valid for 30 minutes', {
@@ -865,7 +865,7 @@ module.exports = {
       security: user, parameters: [{ name: 'groupId', in: 'path', required: true, schema: int() }],
       responses: { 201: ok('Started', obj({ sessionId: str({ format: 'uuid' }), quizGroup: ref('QuizGroup'), expiresAt: str({ format: 'date-time' }), total: int(), questions: { type: 'array', items: ref('AppQuestion') } })), ...errors(400, 401, 403, 404, 429) } }) },
     '/quiz-sessions/{id}/submit': { post: op('Quizzes', 'Submit a quiz once: graded by the server; Sparks, right answers and explanations', {
-      description: 'optionIds as in POST /questions/check; a question left out is wrong. sparksEarned is 0 with a reason: LOW_SCORE, ALREADY_EARNED_TODAY (this quiz group, DASHBOARD_TIMEZONE day) or NO_REWARD_SET. Errors: 404 QUIZ_SESSION_NOT_FOUND (also another profile’s), 409 QUIZ_ALREADY_SUBMITTED / QUIZ_SESSION_EXPIRED, 400 DUPLICATE_QUESTION / QUESTION_NOT_IN_QUIZ. The first submitted quiz qualifies a pending referral. Rate limited: 60 a minute per IP.',
+      description: 'optionIds as in POST /questions/check; a question left out is wrong. sparksEarned is 0 with a reason: LOW_SCORE, ALREADY_EARNED_TODAY (this quiz group, America/New_York game day) or NO_REWARD_SET. Errors: 404 QUIZ_SESSION_NOT_FOUND (also another profile’s), 409 QUIZ_ALREADY_SUBMITTED / QUIZ_SESSION_EXPIRED, 400 DUPLICATE_QUESTION / QUESTION_NOT_IN_QUIZ. The first quiz with every question answered (any score) qualifies a pending referral. Rate limited: 60 a minute per IP.',
       security: user, parameters: [{ name: 'id', in: 'path', required: true, schema: str({ format: 'uuid' }) }],
       requestBody: body(obj({ answers: { type: 'array', maxItems: 10, items: obj({ questionId: int(), optionIds: { type: 'array', maxItems: 8, items: int() } }, ['questionId', 'optionIds']) } }, ['answers'])),
       responses: { 200: ok('Graded', obj({ sessionId: str(), quizGroupId: int({ nullable: true }), score: obj({ correct: int(), total: int(), percent: int() }), sparksEarned: int(), reason: str({ nullable: true, enum: ['LOW_SCORE', 'ALREADY_EARNED_TODAY', 'NO_REWARD_SET', null] }), balance: ref('SparksBalance'),

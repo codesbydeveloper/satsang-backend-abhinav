@@ -65,7 +65,7 @@
     - `POST /questions/check`: grades on the server and counts the stats.
   - **Other:** `npm run seed:questions-sample` adds 10 placeholder questions per mode (`--remove` deletes them). Steps in `docs/postman-questions.md`.
 - [x] Question Bank public endpoints: `GET /questions/sample` and `POST /questions/check` rate limited (60 / minute per IP each, 429 `RATE_LIMITED`); stats count an answer at most once per question per IP per hour (hashed IP, migration 028); `/questions/check` never awards Sparks (quiz Sparks in 3.2 only from an authenticated, server-verified endpoint)
-- [x] 3.2 Quiz play backend (migration 029): `GET /quizzes`, `POST /quizzes/:groupId/start`, `POST /quiz-sessions/:id/submit` (server graded; Sparks from 50 %, once per quiz group per day, both in `/admin/sparks/config` `quizRules`; first quiz qualifies the referral). `POST /me/explore-import` no longer trusts Sparks entries.
+- [x] 3.2 Quiz play backend (migrations 029, 030): `GET /quizzes`, `POST /quizzes/:groupId/start`, `POST /quiz-sessions/:id/submit` (server graded; Sparks from 50 %, once per quiz group per game day (America/New_York), both in `/admin/sparks/config` `quizRules`; first quiz with every question answered qualifies the referral). `POST /me/explore-import` no longer trusts Sparks entries.
 - [ ] Load Loyadham's question bank (200–350 questions) and the question pictures; remove the samples
 - [ ] Admin Panel Question Bank section; Quizzes, Learn, Puzzles and Bhakti Blast (later 3.x chunks); encrypted offline question pack (later chunk)
 
