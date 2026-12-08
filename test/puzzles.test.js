@@ -16,8 +16,8 @@ after(() => h.pool.end());
 
 const KID = 'Bals/Balikas B';       // 8 years; puzzle reward 5
 const OLDER = 'Kishors/Kishoris A'; // 14 years
-const EN = ['Diwali', 'Holi', 'Ram Navami'];
-const GU = ['સ્વામિનારાયણ', 'કૃષ્ણ', 'લક્ષ્મી'];
+const EN = ['Diwali', 'Holi', 'Navratri', 'Janmashtami', 'Uttarayan'];
+const GU = ['સ્વામિનારાયણ', 'કૃષ્ણ', 'લક્ષ્મી', 'રામ', 'સત્સંગ'];
 const words = (list) => list.map((word) => ({ word, hint: `hint ${word}` }));
 const CONTENT = { wordsEn: words(EN), wordsGu: words(GU) };
 let seq = 0;
@@ -135,7 +135,7 @@ test('start: 30 minutes, words in the content language, fallback to the other la
 
   await lang('en');
   const e = (await start(kid, both)).body.content;
-  assert.deepEqual([e.language, e.words.map((w) => w.word), e.words[2].letters.join('')], ['en', EN, 'RAMNAVAMI']);
+  assert.deepEqual([e.language, e.words.map((w) => w.word), e.words[2].letters.join('')], ['en', EN, 'NAVRATRI']);
   assert.equal((await start(kid, guOnly)).body.content.language, 'gu');
 });
 
@@ -171,16 +171,16 @@ test('complete: every word, only the owner, once, not expired', async () => {
 });
 
 test('complete: too fast is refused by the app\'s time and by the server\'s clock', async () => {
-  const id = await addPuzzle();   // 3 words: 9 seconds
+  const id = await addPuzzle();   // 5 words: 15 seconds
   const { kids: [kid] } = await family();
   const s = (await start(kid, id)).body.sessionId;
   const fast = await complete(kid, s, { durationSeconds: 500 });
   fails(fast, 400, 'PUZZLE_TOO_FAST');   // the server's clock: just started
-  assert.deepEqual(fast.body.error.details, { minSeconds: 9 });
+  assert.deepEqual(fast.body.error.details, { minSeconds: 15 });
   await age(s);
-  fails(await complete(kid, s, { durationSeconds: 8 }), 400, 'PUZZLE_TOO_FAST');
+  fails(await complete(kid, s, { durationSeconds: 14 }), 400, 'PUZZLE_TOO_FAST');
   assert.equal((await puzzleTx(kid.id)).length, 0);
-  const r = await complete(kid, s, { durationSeconds: 9 });   // the session stayed open
+  const r = await complete(kid, s, { durationSeconds: 15 });   // the session stayed open
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.sparksEarned, 5);
 });
@@ -276,13 +276,13 @@ test('admin: CRUD, publish / unpublish, roles, audit', async () => {
   assert.equal((await api().get(URL)).status, 401);
   const post = (b) => api().post(URL).set(E).send({ type: 'word_search', titleEn: 'Festivals', ...b });
 
-  for (const [bad, field] of [[{ type: 'crossword' }, 'type'], [{ titleEn: ' ' }, 'titleEn'], [{ ageGroups: ['Kids'] }, 'ageGroups.0'],
-    [{ content: { wordsEn: [{ word: 'દિવાળી' }] } }, 'content.wordsEn.0.word'], [{ content: { wordsGu: [{ word: 'Diwali' }] } }, 'content.wordsGu.0.word'],
-    [{ content: { wordsGu: [{ word: 'ાકર' }] } }, 'content.wordsGu.0.word'], [{ content: { wordsEn: [{ word: 'A' }] } }, 'content.wordsEn.0.word'],
-    [{ content: { wordsEn: [{ word: '' }] } }, 'content.wordsEn.0.word'], [{ content: { wordsEn: [{ word: 'Abcdefghijklm' }] } }, 'content.wordsEn.0.word'],
-    [{ content: { wordsEn: [{ word: 'Holi' }, { word: 'HOLI' }] } }, 'content.wordsEn.1.word']]) {
+  for (const [bad, field, code = 'VALIDATION_ERROR'] of [[{ type: 'crossword' }, 'type'], [{ titleEn: ' ' }, 'titleEn'], [{ ageGroups: ['Kids'] }, 'ageGroups.0'],
+    [{ content: { wordsEn: [{ word: 'દિવાળી' }] } }, 'content.wordsEn.0.word', 'WORD_WRONG_SCRIPT'], [{ content: { wordsGu: [{ word: 'Diwali' }] } }, 'content.wordsGu.0.word', 'WORD_WRONG_SCRIPT'],
+    [{ content: { wordsGu: [{ word: 'ાકર' }] } }, 'content.wordsGu.0.word', 'WORD_WRONG_SCRIPT'], [{ content: { wordsEn: [{ word: 'A' }] } }, 'content.wordsEn.0.word', 'WORD_LENGTH_INVALID'],
+    [{ content: { wordsEn: [{ word: '' }] } }, 'content.wordsEn.0.word'], [{ content: { wordsEn: [{ word: 'Abcdefghijklm' }] } }, 'content.wordsEn.0.word', 'WORD_LENGTH_INVALID'],
+    [{ content: { wordsEn: [{ word: 'Holi' }, { word: 'HOLI' }] } }, 'content.wordsEn.1.word', 'DUPLICATE_WORD']]) {
     const r = await post(bad);
-    fails(r, 400, 'VALIDATION_ERROR');
+    fails(r, 400, code);
     assert.equal(r.body.error.details[0].field, field, JSON.stringify(r.body));
   }
 
@@ -292,7 +292,7 @@ test('admin: CRUD, publish / unpublish, roles, audit', async () => {
   assert.deepEqual([c.body.puzzle.status, c.body.puzzle.sortOrder, c.body.puzzle.content], ['draft', 1, { wordsEn: [], wordsGu: [] }]);
   const nope = await api().post(`${URL}/${id}/publish`).set(E);
   fails(nope, 400, 'PUZZLE_NOT_PUBLISHABLE');
-  assert.deepEqual(nope.body.error.details.map((x) => x.field), ['titleGu', 'ageGroups', 'content']);
+  assert.deepEqual(nope.body.error.details.map((x) => x.field), ['titleGu', 'ageGroups', 'content.wordsEn', 'content.wordsGu']);
   const patch = (b) => api().patch(`${URL}/${id}`).set(E).send(b);
   assert.equal((await patch({})).status, 400);
   assert.equal((await patch({ type: 'jigsaw' })).status, 400);
@@ -323,6 +323,69 @@ test('admin: CRUD, publish / unpublish, roles, audit', async () => {
 
   const log = (await h.query("SELECT action FROM audit_log WHERE action LIKE 'puzzle.%' ORDER BY id")).map((x) => x.action);
   assert.deepEqual(log, ['puzzle.created', 'puzzle.updated', 'puzzle.published', 'puzzle.unpublished', 'puzzle.deleted']);
+});
+
+test('admin: Word Search words — no spaces or duplicates on any save, 5 per language to publish', async () => {
+  const E = bearer((await h.adminLogin(await h.makeAdmin('editor@example.org', 'content_editor'))).token);
+  const URL = '/api/v1/admin/puzzles';
+  const post = (content) => api().post(URL).set(E).send({ type: 'word_search', titleEn: 'Festivals', titleGu: 'તહેવારો', ageGroups: [KID], content });
+  const patch = (id, b) => api().patch(`${URL}/${id}`).set(E).send(b);
+  const publish = (id) => api().post(`${URL}/${id}/publish`).set(E);
+
+  // an incomplete draft is fine; spaces around a word are trimmed
+  const d = await post({ wordsEn: [{ word: ' Holi ' }] });
+  assert.equal(d.status, 201, JSON.stringify(d.body));
+  assert.equal(d.body.puzzle.content.wordsEn[0].word, 'Holi');
+  const { id } = d.body.puzzle;
+
+  const bad = [
+    [{ wordsEn: [{ word: 'Ram Navami' }] }, 'WORD_HAS_SPACE', 'content.wordsEn.0.word', 'English: "Ram Navami" has a space: use one word'],
+    [{ wordsEn: [{ word: 'Ram\u00a0Navami' }] }, 'WORD_HAS_SPACE', 'content.wordsEn.0.word'],
+    [{ wordsEn: [{ word: 'Ram\tNavami' }] }, 'WORD_HAS_SPACE', 'content.wordsEn.0.word'],
+    [{ wordsGu: [{ word: 'રામ નવમી' }] }, 'WORD_HAS_SPACE', 'content.wordsGu.0.word', 'Gujarati: "રામ નવમી" has a space: use one word'],
+    [{ wordsEn: [{ word: 'Holi' }, { word: 'hOLI' }] }, 'DUPLICATE_WORD', 'content.wordsEn.1.word', 'English: "hOLI" is in the list twice'],
+    [{ wordsGu: [{ word: 'હોળી' }, { word: 'રામ' }, { word: 'હોળી ' }] }, 'DUPLICATE_WORD', 'content.wordsGu.2.word'],
+  ];
+  for (const [content, code, field, message] of bad) {
+    for (const r of [await post(content), await patch(id, { content })]) {
+      fails(r, 400, code);
+      assert.deepEqual(r.body.error.details.map((x) => [x.field, x.code]), [[field, code]]);
+      assert.equal(r.body.error.message, message ?? r.body.error.details[0].message);
+    }
+  }
+  const many = await post({ wordsEn: [{ word: 'Ram Navami' }, { word: 'Holi' }, { word: 'HOLI' }] });
+  fails(many, 400, 'WORD_HAS_SPACE');
+  assert.deepEqual(many.body.error.details.map((x) => x.code), ['WORD_HAS_SPACE', 'DUPLICATE_WORD'], 'every problem is listed');
+
+  // publish: 5 words in both languages
+  for (const [content, fields] of [[{ wordsEn: words(EN) }, ['content.wordsGu']], [{ wordsGu: words(GU) }, ['content.wordsEn']],
+    [{ wordsEn: words(EN.slice(1)), wordsGu: words(GU.slice(1)) }, ['content.wordsEn', 'content.wordsGu']]]) {
+    const u = await patch(id, { content });
+    assert.equal(u.status, 200, JSON.stringify(u.body));
+    assert.deepEqual(u.body.puzzle.publishProblems.map((x) => x.field), fields);
+    const r = await publish(id);
+    fails(r, 400, 'PUZZLE_NOT_PUBLISHABLE');
+    assert.deepEqual(r.body.error.details.map((x) => [x.field, x.code]), fields.map((f) => [f, 'NOT_ENOUGH_WORDS']));
+  }
+  assert.equal((await publish(id)).body.error.message, 'Add at least 5 English words (now 4)');
+  await patch(id, { content: CONTENT });
+  assert.equal((await publish(id)).status, 200);
+
+  // a published puzzle stays publishable
+  for (const content of [{ ...CONTENT, wordsGu: words(GU.slice(1)) }, { ...CONTENT, wordsEn: [] }]) fails(await patch(id, { content }), 400, 'PUZZLE_NOT_PUBLISHABLE');
+  fails(await patch(id, { content: { ...CONTENT, wordsEn: words([...EN, 'Ram Navami']) } }), 400, 'WORD_HAS_SPACE');
+  assert.equal((await patch(id, { content: { ...CONTENT, wordsEn: words([...EN, 'Seva']) } })).status, 200);
+
+  // words saved before these rules: any save or publish asks to fix them
+  const store = (status, list) => h.query('UPDATE puzzles SET status = ?, content = ? WHERE id = ?', [status, JSON.stringify({ ...CONTENT, wordsEn: words(list) }), id]);
+  await store('draft', [...EN, 'Ram Navami']);
+  fails(await patch(id, { sortOrder: 3 }), 400, 'WORD_HAS_SPACE');
+  const old = await publish(id);
+  fails(old, 400, 'PUZZLE_NOT_PUBLISHABLE');
+  assert.equal(old.body.error.details[0].code, 'WORD_HAS_SPACE');
+  await store('published', EN.slice(2));
+  fails(await patch(id, { sortOrder: 3 }), 400, 'PUZZLE_NOT_PUBLISHABLE');
+  assert.equal((await patch(id, { content: CONTENT })).status, 200, 'fixed');
 });
 
 test('admin: the Featured puzzle of a day', async () => {
@@ -358,6 +421,10 @@ test('sample seed: 5 published Word Search puzzles, safe to run again, removable
   const { seedSamples, removeSamples } = require('../src/utils/puzzleSamples');
   assert.deepEqual(await seedSamples(), { created: 5, skipped: 0 });
   assert.deepEqual(await seedSamples(), { created: 0, skipped: 5 });
+  for (const { p } of await P.hydrate(await h.query('SELECT * FROM puzzles'))) {
+    assert.doesNotThrow(() => { P.parseContent(p.type, p.content); P.assertPublishable(p); }, p.titleEn);
+    assert.ok(p.content.wordsEn.length >= 5 && p.content.wordsGu.length >= 5, p.titleEn);
+  }
   const own = await addPuzzle();
   const { kids: [kid] } = await family();
   const items = (await list(kid)).body.types[0].puzzles;

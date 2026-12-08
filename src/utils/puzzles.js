@@ -10,7 +10,7 @@ const TYPES = ['word_search', 'guess_difference', 'jigsaw'];
 const COMING_SOON = ['connect_dots', 'coloring', 'crossword'];
 const STATUSES = ['draft', 'published'];
 const MAX = { title: 100, word: 60, hint: 200 };
-const WORDS = { min: 3, max: 20 };          // per language
+const WORDS = { min: 5, max: 20 };          // per language (min: to publish; the same rules as the Admin Panel's src/puzzles.js)
 const LETTERS = { min: 2, max: 12 };        // per word
 
 const clean = (v) => (v == null ? null : String(v).normalize('NFC').trim() || null);
@@ -42,8 +42,8 @@ const wordKey = (word) => lettersOf(word).join('');
 // ---------------------------------------------------------------- Word Search
 
 const SCRIPT = {
-  en: { ok: /^\p{Script=Latin}[\p{Script=Latin}\p{M} '’-]*$/u, name: 'English' },
-  gu: { ok: /^(?=\p{L})[\p{Script=Gujarati}‌‍ -]+$/u, name: 'Gujarati' },
+  en: { ok: /^\p{Script=Latin}[\p{Script=Latin}\p{M}'’-]*$/u, name: 'English' },
+  gu: { ok: /^(?=\p{L})[\p{Script=Gujarati}‌‍-]+$/u, name: 'Gujarati' },
 };
 const LISTS = [['wordsEn', 'en'], ['wordsGu', 'gu']];
 const wordList = z.array(z.object({
@@ -56,20 +56,21 @@ const wordSearch = {
     for (const [key, lang] of LISTS) {
       const seen = new Set();
       c[key].forEach(({ word }, i) => {
-        const add = (message) => ctx.addIssue({ code: 'custom', path: [key, i, 'word'], message });
-        if (!SCRIPT[lang].ok.test(word)) { add(`"${word}" must be written in ${SCRIPT[lang].name} letters`); return; }
+        const { name } = SCRIPT[lang];
+        const add = (code, message) => ctx.addIssue({ code: 'custom', path: [key, i, 'word'], message: `${name}: "${word}" ${message}`, params: { code } });
+        if (/\s/.test(word)) { add('WORD_HAS_SPACE', 'has a space: use one word'); return; }
+        if (!SCRIPT[lang].ok.test(word)) { add('WORD_WRONG_SCRIPT', `must be written in ${name} letters`); return; }
         const n = lettersOf(word).length;
-        if (n < LETTERS.min || n > LETTERS.max) add(`"${word}" must have ${LETTERS.min} to ${LETTERS.max} letters (now ${n})`);
-        if (seen.has(wordKey(word))) add(`"${word}" is in the list twice`);
+        if (n < LETTERS.min || n > LETTERS.max) add('WORD_LENGTH_INVALID', `must have ${LETTERS.min} to ${LETTERS.max} letters (now ${n})`);
+        if (seen.has(wordKey(word))) add('DUPLICATE_WORD', 'is in the list twice');
         seen.add(wordKey(word));
       });
     }
   }),
   publishProblems(c) {
     const out = [];
-    if (!c.wordsEn.length && !c.wordsGu.length) out.push({ field: 'content', message: `Add at least ${WORDS.min} words in English or Gujarati` });
     for (const [key, lang] of LISTS) {
-      if (c[key].length && c[key].length < WORDS.min) out.push({ field: `content.${key}`, message: `Add at least ${WORDS.min} ${SCRIPT[lang].name} words (now ${c[key].length})` });
+      if (c[key].length < WORDS.min) out.push({ field: `content.${key}`, code: 'NOT_ENOUGH_WORDS', message: `Add at least ${WORDS.min} ${SCRIPT[lang].name} words (now ${c[key].length})` });
     }
     return out;
   },
@@ -110,21 +111,26 @@ const createSchema = z.object({ type: z.enum(PLAYABLE), ...fields })
   .refine((b) => b.titleEn || b.titleGu, { path: ['titleEn'], message: 'Write the title (English or Gujarati)' });
 const patchSchema = z.object(fields).strict().refine((b) => Object.keys(b).length > 0, 'Send at least one field');
 
-/** Checks and cleans the content of a puzzle type (400 VALIDATION_ERROR with the fields). */
+const contentProblems = (error) => error.issues.map((i) => ({ field: ['content', ...i.path].join('.'), code: i.params?.code || 'VALIDATION_ERROR', message: i.message }));
+/** Checks and cleans the content of a puzzle type. 400: the code and message of the first problem (WORD_HAS_SPACE …), details = all. */
 function parseContent(type, content) {
   const r = HANDLERS[type].contentSchema.safeParse(content ?? {});
-  if (!r.success) throw badRequest('VALIDATION_ERROR', 'Some fields are invalid', r.error.issues.map((i) => ({ field: ['content', ...i.path].join('.'), message: i.message })));
+  if (!r.success) {
+    const problems = contentProblems(r.error);
+    throw badRequest(problems[0].code, problems[0].message, problems);
+  }
   return r.data;
 }
 const sortAges = (list) => AGE_GROUP_KEYS.filter((k) => (list || []).includes(k));
 
-/** What still stops publishing: both titles, an age group and the type's own rules. */
+/** What still stops publishing: both titles, an age group and the type's own rules (words saved before a rule existed too). */
 function publishProblems(p) {
   const out = [];
-  if (!p.titleEn) out.push({ field: 'titleEn', message: 'Add the English title' });
-  if (!p.titleGu) out.push({ field: 'titleGu', message: 'Add the Gujarati title' });
-  if (!p.ageGroups.length) out.push({ field: 'ageGroups', message: 'Choose at least 1 age group' });
-  return [...out, ...HANDLERS[p.type].publishProblems(p.content)];
+  if (!p.titleEn) out.push({ field: 'titleEn', code: 'TITLE_MISSING', message: 'Add the English title' });
+  if (!p.titleGu) out.push({ field: 'titleGu', code: 'TITLE_MISSING', message: 'Add the Gujarati title' });
+  if (!p.ageGroups.length) out.push({ field: 'ageGroups', code: 'AGE_GROUP_MISSING', message: 'Choose at least 1 age group' });
+  const r = HANDLERS[p.type].contentSchema.safeParse(p.content);
+  return [...out, ...(r.success ? [] : contentProblems(r.error)), ...HANDLERS[p.type].publishProblems(p.content)];
 }
 function assertPublishable(p) {
   const problems = publishProblems(p);

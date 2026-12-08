@@ -104,7 +104,7 @@ router.patch('/:id', validate(idParam, 'params'), validate(P.patchSchema), async
   const { before, after } = await tx(async (c) => {
     const cur = await P.loadPuzzle(id, c.query, { lock: true });
     const next = { ...cur.p, ...b };
-    if (b.content !== undefined) next.content = P.parseContent(cur.p.type, b.content);
+    next.content = P.parseContent(cur.p.type, b.content === undefined ? cur.p.content : b.content);   // every save: stored words too
     if (b.ageGroups) next.ageGroups = P.sortAges(b.ageGroups);
     if (!next.titleEn && !next.titleGu) throw badRequest('VALIDATION_ERROR', 'Some fields are invalid', [{ field: 'titleEn', message: 'Write the title (English or Gujarati)' }]);
     if (cur.row.status === 'published') P.assertPublishable(next);

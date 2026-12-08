@@ -84,8 +84,8 @@ module.exports = {
       PuzzleRules: obj({ minSecondsPerWord: int({ minimum: 0, maximum: 60, default: 3, description: 'Word Search: a faster completion is refused' }), rewardsPerPuzzlePerDay: int({ minimum: 1, maximum: 100, default: 1, description: 'Sparks rewards per profile, puzzle and game day (America/New_York)' }), featuredBonus: int({ minimum: 0, maximum: 10000, default: 10, description: "Extra Sparks for today's Featured puzzle, once per profile and game day" }) }),
       PuzzleItem: obj({ id: int(), type: str({ enum: ['word_search', 'guess_difference', 'jigsaw'] }), title: ref('Bilingual'), doneToday: { type: 'boolean', description: "Today's Sparks of this puzzle were already earned; it can still be played" }, featured: bool() }),
       WordSearchContent: obj({ wordsEn: { type: 'array', maxItems: 20, items: ref('WordSearchWord') }, wordsGu: { type: 'array', maxItems: 20, items: ref('WordSearchWord') } }),
-      WordSearchWord: obj({ word: str({ maxLength: 60, example: 'Diwali', description: '2–12 letters (a Gujarati conjunct or vowel sign counts as one letter with its consonant)' }), hint: str({ maxLength: 200, nullable: true }) }, ['word']),
-      AdminPuzzle: obj({ id: int(), type: str({ enum: ['word_search'] }), title: ref('Bilingual'), status: str({ enum: ['draft', 'published'] }), ageGroups: { type: 'array', items: str({ enum: AGE_GROUP_KEYS }) }, sortOrder: int(), content: ref('WordSearchContent'), sample: bool(), publishProblems: { type: 'array', items: obj({ field: str(), message: str() }) }, createdBy: int({ nullable: true }), createdAt: str({ format: 'date-time' }), updatedBy: int({ nullable: true }), updatedAt: str({ format: 'date-time', nullable: true }) }),
+      WordSearchWord: obj({ word: str({ maxLength: 60, example: 'Diwali', description: 'One word without spaces, once per language (any case); 2–12 letters (a Gujarati conjunct or vowel sign counts as one letter with its consonant)' }), hint: str({ maxLength: 200, nullable: true }) }, ['word']),
+      AdminPuzzle: obj({ id: int(), type: str({ enum: ['word_search'] }), title: ref('Bilingual'), status: str({ enum: ['draft', 'published'] }), ageGroups: { type: 'array', items: str({ enum: AGE_GROUP_KEYS }) }, sortOrder: int(), content: ref('WordSearchContent'), sample: bool(), publishProblems: { type: 'array', items: obj({ field: str(), code: str(), message: str() }) }, createdBy: int({ nullable: true }), createdAt: str({ format: 'date-time' }), updatedBy: int({ nullable: true }), updatedAt: str({ format: 'date-time', nullable: true }) }),
       FeaturedPuzzle: obj({ date: str({ format: 'date' }), puzzle: obj({ id: int(), type: str(), title: ref('Bilingual'), status: str({ enum: ['draft', 'published'] }) }) }),
       QuizRules: obj({ minScorePercent: int({ minimum: 0, maximum: 100, default: 50 }), rewardsPerGroupPerDay: int({ minimum: 1, maximum: 100, default: 1, description: 'Sparks rewards per profile, quiz group and game day (America/New_York)' }) }),
       SpinSegment: obj({ index: int({ description: '0-based position on the wheel' }), label: str({ nullable: true }), sparks: int({ minimum: 1 }) }),
@@ -875,21 +875,21 @@ module.exports = {
         security: admin, parameters: [{ name: 'type', in: 'query', schema: str({ enum: ['word_search'] }) }, { name: 'status', in: 'query', schema: str({ enum: ['draft', 'published'] }) }, { name: 'ageGroup', in: 'query', schema: str({ enum: AGE_GROUP_KEYS }) }, { name: 'search', in: 'query', schema: str({ description: 'Title' }) }, ...pageParams],
         responses: { 200: ok('Puzzles', obj({ puzzles: { type: 'array', items: ref('AdminPuzzle') }, page: int(), pageSize: int(), total: int() })), ...errors(400, 401, 403) } }),
       post: op('Admin Puzzles', 'Add a puzzle as a draft (audited puzzle.created)', {
-        description: 'Full Admin and Content Editor. At least one title; without sortOrder it goes last in its type.',
+        description: 'Full Admin and Content Editor. At least one title; without sortOrder it goes last in its type. A draft may be incomplete, but a bad word is refused: 400 WORD_HAS_SPACE, DUPLICATE_WORD (same language, any case), WORD_WRONG_SCRIPT or WORD_LENGTH_INVALID (the first problem; details = every problem: field, code, message).',
         security: admin, requestBody: body(obj({ type: str({ enum: ['word_search'] }), titleEn: str({ maxLength: 100, nullable: true }), titleGu: str({ maxLength: 100, nullable: true }), ageGroups: { type: 'array', items: str({ enum: AGE_GROUP_KEYS }) }, sortOrder: int(), content: ref('WordSearchContent') }, ['type'])),
         responses: { 201: ok('Created', obj({ puzzle: ref('AdminPuzzle') })), ...errors(400, 401, 403) } }),
     },
     '/admin/puzzles/{id}': {
       get: op('Admin Puzzles', 'One puzzle', { security: admin, parameters: [idParam], responses: { 200: ok('Puzzle', obj({ puzzle: ref('AdminPuzzle') })), ...errors(401, 403, 404) } }),
       patch: op('Admin Puzzles', 'Edit any fields but the type (audited puzzle.updated)', {
-        description: 'content is replaced as a whole when sent. A published puzzle must stay publishable (400 PUZZLE_NOT_PUBLISHABLE).',
+        description: 'content is replaced as a whole when sent. Words: the same 400 errors as POST, checked on every save (stored words too). A published puzzle must stay publishable (400 PUZZLE_NOT_PUBLISHABLE).',
         security: admin, parameters: [idParam], requestBody: body(obj({ titleEn: str({ maxLength: 100, nullable: true }), titleGu: str({ maxLength: 100, nullable: true }), ageGroups: { type: 'array', items: str({ enum: AGE_GROUP_KEYS }) }, sortOrder: int(), content: ref('WordSearchContent') })),
         responses: { 200: ok('Updated', obj({ puzzle: ref('AdminPuzzle') })), ...errors(400, 401, 403, 404) } }),
       delete: op('Admin Puzzles', 'Delete a draft (Full Admin only; published → 409 PUZZLE_PUBLISHED; audited puzzle.deleted)', {
         security: admin, parameters: [idParam], responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404, 409) } }),
     },
     '/admin/puzzles/{id}/publish': { post: op('Admin Puzzles', 'Publish (audited puzzle.published)', {
-      description: 'Needs both titles, at least 1 age group and at least 3 words in English or Gujarati (a started list needs 3): 400 PUZZLE_NOT_PUBLISHABLE. 409 STATUS_CONFLICT.',
+      description: 'Needs both titles, at least 1 age group and at least 5 words in both English and Gujarati: 400 PUZZLE_NOT_PUBLISHABLE (details: field, code TITLE_MISSING / AGE_GROUP_MISSING / NOT_ENOUGH_WORDS or a word error, message). 409 STATUS_CONFLICT.',
       security: admin, parameters: [idParam], responses: { 200: ok('Published', obj({ puzzle: ref('AdminPuzzle') })), ...errors(400, 401, 403, 404, 409) } }) },
     '/admin/puzzles/{id}/unpublish': { post: op('Admin Puzzles', 'Back to draft (audited puzzle.unpublished)', {
       security: admin, parameters: [idParam], responses: { 200: ok('Unpublished', obj({ puzzle: ref('AdminPuzzle') })), ...errors(401, 403, 404, 409) } }) },
