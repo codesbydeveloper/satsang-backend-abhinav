@@ -11,10 +11,12 @@ const make = (windowMs, limit, code = 'RATE_LIMITED', { testable = false } = {})
 
 module.exports = {
   testing,
-  // Question Bank and quizzes: per IP, each endpoint separately
+  // Question Bank, quizzes and puzzles: per IP, each endpoint separately
   questionsSampleLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),   // GET /questions/sample
   quizStartLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),         // POST /quizzes/:groupId/start
   quizSubmitLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),        // POST /quiz-sessions/:id/submit
+  puzzleStartLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),       // POST /puzzles/:id/start
+  puzzleCompleteLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),    // POST /puzzle-sessions/:id/complete
   authLimiter: make(15 * 60 * 1000, 30),          // register / login / refresh
   codeLimiter: make(60 * 60 * 1000, 10),          // anything that sends an email code
   usernameLimiter: make(60 * 1000, 30),           // username availability checks

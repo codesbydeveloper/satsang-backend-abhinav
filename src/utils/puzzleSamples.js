@@ -1,0 +1,50 @@
+const { query, tx } = require('../db');
+const { AGE_GROUP_KEYS } = require('./ageGroup');
+const P = require('./puzzles');
+
+// 5 sample Word Search puzzles (English + Gujarati words) so the app has something to play before Loyadham's puzzles
+// arrive. CLEARLY PLACEHOLDER: is_sample = 1 and "[Sample]" / "[નમૂનો]" in the title. Published, for every age group.
+
+// [title en, title gu, [[word en, word gu, hint en, hint gu], …]]
+const SAMPLES = [
+  ['Festivals', 'તહેવારો', [
+    ['Diwali', 'દિવાળી', 'Festival of lights', 'દીવાનો તહેવાર'], ['Holi', 'હોળી', 'Festival of colours', 'રંગોનો તહેવાર'],
+    ['Navratri', 'નવરાત્રી', 'Nine nights of garba', 'ગરબાની નવ રાત'], ['Janmashtami', 'જન્માષ્ટમી', "Krishna's birthday", 'કૃષ્ણનો જન્મદિવસ'],
+    ['Uttarayan', 'ઉત્તરાયણ', 'Festival of kites', 'પતંગનો તહેવાર']]],
+  ['Ramayana', 'રામાયણ', [
+    ['Ram', 'રામ', 'Prince of Ayodhya', 'અયોધ્યાના રાજકુમાર'], ['Sita', 'સીતા', "Ram's wife", 'રામનાં પત્ની'],
+    ['Lakshman', 'લક્ષ્મણ', "Ram's brother", 'રામના ભાઈ'], ['Hanuman', 'હનુમાન', 'Crossed the ocean', 'સમુદ્ર ઓળંગ્યો'],
+    ['Ayodhya', 'અયોધ્યા', "Ram's city", 'રામની નગરી']]],
+  ['Mandir', 'મંદિર', [
+    ['Murti', 'મૂર્તિ', null, null], ['Aarti', 'આરતી', 'Sung with lamps', 'દીવા સાથે ગવાય'], ['Prasad', 'પ્રસાદ', 'Blessed food', 'ભગવાનને ધરાવેલું ભોજન'],
+    ['Darshan', 'દર્શન', null, null], ['Shikhar', 'શિખર', 'Top of the mandir', 'મંદિરની ટોચ']]],
+  ['Mahabharata', 'મહાભારત', [
+    ['Krishna', 'કૃષ્ણ', 'Spoke the Gita', 'ગીતા કહી'], ['Arjun', 'અર્જુન', 'Great archer', 'મહાન ધનુર્ધર'], ['Bhima', 'ભીમ', 'Strongest Pandava', 'સૌથી બળવાન પાંડવ'],
+    ['Draupadi', 'દ્રૌપદી', null, null], ['Karna', 'કર્ણ', null, null]]],
+  ['Satsang', 'સત્સંગ', [
+    ['Swaminarayan', 'સ્વામિનારાયણ', null, null], ['Ghanshyam', 'ઘનશ્યામ', 'Childhood name', 'બાળપણનું નામ'], ['Nilkanth', 'નીલકંઠ', 'The young yogi', 'યુવાન યોગી'],
+    ['Seva', 'સેવા', 'Selfless service', 'નિઃસ્વાર્થ કામ'], ['Sabha', 'સભા', 'Weekly gathering', 'સાપ્તાહિક મેળાવડો']]],
+];
+
+/** Adds the samples that are not there yet. Returns { created, skipped }. */
+async function seedSamples() {
+  let created = 0;
+  let skipped = 0;
+  for (const [en, gu, words] of SAMPLES) {
+    const titleEn = `[Sample] ${en}`;
+    if ((await query("SELECT 1 FROM puzzles WHERE type = 'word_search' AND title_en = ? AND is_sample = 1", [titleEn])).length) { skipped++; continue; }
+    const p = { type: 'word_search', titleEn, titleGu: `[નમૂનો] ${gu}`, ageGroups: AGE_GROUP_KEYS, content: P.parseContent('word_search', {
+      wordsEn: words.map(([word, , hint]) => ({ word, hint })), wordsGu: words.map(([, word, , hint]) => ({ word, hint })) }) };
+    P.assertPublishable(p);
+    await tx((c) => P.insertPuzzle(c, p, { status: 'published', sample: true }));
+    created++;
+  }
+  return { created, skipped };
+}
+
+/** Deletes every sample puzzle. */
+async function removeSamples() {
+  return { removed: (await query('DELETE FROM puzzles WHERE is_sample = 1')).affectedRows };
+}
+
+module.exports = { SAMPLES, seedSamples, removeSamples };

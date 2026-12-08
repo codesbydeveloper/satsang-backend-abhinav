@@ -56,6 +56,7 @@ function createApp() {
   api.use(require('./routes/dressup'));        // /dressup/idols + /profiles/:id/dressup…
   api.use(require('./routes/questions'));      // /quiz-groups, /questions/sample
   api.use(require('./routes/quizzes'));        // /quizzes, /quiz-sessions
+  api.use(require('./routes/puzzles'));        // /puzzles, /puzzle-sessions
   api.use('/auth', require('./routes/auth'));
   api.use('/me', require('./routes/account'));
   api.use('/profiles', require('./routes/profiles'));
@@ -78,6 +79,7 @@ function createApp() {
   api.use('/admin/dressup', require('./routes/admin/dressup'));
   api.use('/admin/questions', require('./routes/admin/questions'));
   api.use('/admin/quiz-groups', require('./routes/admin/quizGroups'));
+  api.use('/admin/puzzles', require('./routes/admin/puzzles'));
   app.use('/api/v1', api);
 
   app.get('/api-docs.json', (_req, res) => res.json(openapi));

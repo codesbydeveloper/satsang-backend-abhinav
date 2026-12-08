@@ -36,7 +36,7 @@ module.exports = {
   },
   servers: [{ url: '/api/v1' }],
   tags: [
-    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Admin Dress Up' }, { name: 'Questions' }, { name: 'Quizzes' }, { name: 'Admin Questions' }, { name: 'Parent PIN' },
+    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Admin Dress Up' }, { name: 'Questions' }, { name: 'Quizzes' }, { name: 'Puzzles' }, { name: 'Admin Questions' }, { name: 'Admin Puzzles' }, { name: 'Parent PIN' },
     { name: 'Admin Auth' }, { name: 'Admin Management' }, { name: 'Admin Users' }, { name: 'Admin Moderation' }, { name: 'Admin Audit' }, { name: 'Admin Dashboard' }, { name: 'Admin Deletion Requests' }, { name: 'Referrals' }, { name: 'Admin Referrals' }, { name: 'Export' },
   ],
   components: {
@@ -79,8 +79,14 @@ module.exports = {
       }),
       SparksRewardConfig: obj({
         activities: { type: 'array', items: str() }, ageGroups: { type: 'array', items: obj({ key: str(), label: str() }) },
-        rewards: { type: 'array', items: ref('SparksReward') }, note: str({ example: 'Seeded values are defaults to be confirmed by Loyadham.' }), quizRules: ref('QuizRules'),
+        rewards: { type: 'array', items: ref('SparksReward') }, note: str({ example: 'Seeded values are defaults to be confirmed by Loyadham.' }), quizRules: ref('QuizRules'), puzzleRules: ref('PuzzleRules'),
       }),
+      PuzzleRules: obj({ minSecondsPerWord: int({ minimum: 0, maximum: 60, default: 3, description: 'Word Search: a faster completion is refused' }), rewardsPerPuzzlePerDay: int({ minimum: 1, maximum: 100, default: 1, description: 'Sparks rewards per profile, puzzle and game day (America/New_York)' }), featuredBonus: int({ minimum: 0, maximum: 10000, default: 10, description: "Extra Sparks for today's Featured puzzle, once per profile and game day" }) }),
+      PuzzleItem: obj({ id: int(), type: str({ enum: ['word_search', 'guess_difference', 'jigsaw'] }), title: ref('Bilingual'), doneToday: { type: 'boolean', description: "Today's Sparks of this puzzle were already earned; it can still be played" }, featured: bool() }),
+      WordSearchContent: obj({ wordsEn: { type: 'array', maxItems: 20, items: ref('WordSearchWord') }, wordsGu: { type: 'array', maxItems: 20, items: ref('WordSearchWord') } }),
+      WordSearchWord: obj({ word: str({ maxLength: 60, example: 'Diwali', description: '2–12 letters (a Gujarati conjunct or vowel sign counts as one letter with its consonant)' }), hint: str({ maxLength: 200, nullable: true }) }, ['word']),
+      AdminPuzzle: obj({ id: int(), type: str({ enum: ['word_search'] }), title: ref('Bilingual'), status: str({ enum: ['draft', 'published'] }), ageGroups: { type: 'array', items: str({ enum: AGE_GROUP_KEYS }) }, sortOrder: int(), content: ref('WordSearchContent'), sample: bool(), publishProblems: { type: 'array', items: obj({ field: str(), message: str() }) }, createdBy: int({ nullable: true }), createdAt: str({ format: 'date-time' }), updatedBy: int({ nullable: true }), updatedAt: str({ format: 'date-time', nullable: true }) }),
+      FeaturedPuzzle: obj({ date: str({ format: 'date' }), puzzle: obj({ id: int(), type: str(), title: ref('Bilingual'), status: str({ enum: ['draft', 'published'] }) }) }),
       QuizRules: obj({ minScorePercent: int({ minimum: 0, maximum: 100, default: 50 }), rewardsPerGroupPerDay: int({ minimum: 1, maximum: 100, default: 1, description: 'Sparks rewards per profile, quiz group and game day (America/New_York)' }) }),
       SpinSegment: obj({ index: int({ description: '0-based position on the wheel' }), label: str({ nullable: true }), sparks: int({ minimum: 1 }) }),
       SpinStatus: obj({
@@ -714,9 +720,9 @@ module.exports = {
       get: op('Admin Sparks', 'Sparks per activity and per age group (Full Admin). Seeded values are defaults to be confirmed by Loyadham.', {
         security: admin, responses: { 200: ok('Config', ref('SparksRewardConfig')), ...errors(401, 403) } }),
       put: op('Admin Sparks', 'Change Sparks per activity / age group, no app release needed (Full Admin, audited as sparks.config_changed with each from → to)', {
-        description: 'Send rewards, quizRules or both. Partial update: only the rows sent change; each activity + age group at most once; 0–10000 Sparks.',
-        security: admin, requestBody: body(obj({ rewards: { type: 'array', minItems: 1, items: obj({ activity: str({ enum: REWARD_ACTIVITIES }), ageGroup: str({ enum: AGE_GROUP_KEYS }), sparks: int({ minimum: 0, maximum: 10000 }) }, ['activity', 'ageGroup', 'sparks']) }, quizRules: ref('QuizRules') })),
-        responses: { 200: ok('Saved', { allOf: [obj({ changed: { type: 'array', items: obj({ activity: str(), ageGroup: str(), from: int({ nullable: true }), to: int() }) }, quizRulesChanged: { type: 'array', items: obj({ rule: str(), from: int(), to: int() }) } }), ref('SparksRewardConfig')] }), ...errors(400, 401, 403) } }),
+        description: 'Send rewards, quizRules and / or puzzleRules. Partial update: only the rows sent change; each activity + age group at most once; 0–10000 Sparks.',
+        security: admin, requestBody: body(obj({ rewards: { type: 'array', minItems: 1, items: obj({ activity: str({ enum: REWARD_ACTIVITIES }), ageGroup: str({ enum: AGE_GROUP_KEYS }), sparks: int({ minimum: 0, maximum: 10000 }) }, ['activity', 'ageGroup', 'sparks']) }, quizRules: ref('QuizRules'), puzzleRules: ref('PuzzleRules') })),
+        responses: { 200: ok('Saved', { allOf: [obj({ changed: { type: 'array', items: obj({ activity: str(), ageGroup: str(), from: int({ nullable: true }), to: int() }) }, quizRulesChanged: { type: 'array', items: obj({ rule: str(), from: int(), to: int() }) }, puzzleRulesChanged: { type: 'array', items: obj({ rule: str(), from: int(), to: int() }) } }), ref('SparksRewardConfig')] }), ...errors(400, 401, 403) } }),
     },
     '/admin/home/spin-segments': {
       get: op('Admin Home', 'Daily Spin wheel with weights and chance % (Full Admin). Built-in defaults to be confirmed by Loyadham (isDefault).', {
@@ -851,6 +857,54 @@ module.exports = {
         { name: 'quizGroup', in: 'query', schema: int() }, { name: 'difficulty', in: 'query', schema: str({ enum: ['easy', 'medium', 'hard'] }) },
         { name: 'useIn', in: 'query', schema: str({ enum: ['quizzes', 'games'], default: 'quizzes' }) }, { name: 'count', in: 'query', schema: int({ minimum: 1, maximum: 50, default: 20 }) }],
       responses: { 200: ok('Questions', obj({ requested: int(), count: int(), questions: { type: 'array', items: ref('AppQuestion') } })), ...errors(400, 404, 429) } }) },
+    // ---- Puzzles (Milestone 3, contract 6.6) ----
+    '/puzzles': { get: op('Puzzles', 'Published puzzles for the playing profile’s age group, by type, and today’s Featured puzzle', {
+      description: 'types: word_search, guess_difference, jigsaw, then the Coming Soon types (connect_dots, coloring, crossword: comingSoon true, no puzzles). featured is null when none is set for today (America/New_York) or it is not for this age group. Parent area → 403 PROFILE_NOT_ACTIVE.',
+      security: user, responses: { 200: ok('Puzzles', obj({ profileId: int(), ageGroup: str(), date: str({ format: 'date' }), featured: { nullable: true, allOf: [ref('PuzzleItem'), obj({ bonusSparks: int() })] }, types: { type: 'array', items: obj({ type: str({ enum: ['word_search', 'guess_difference', 'jigsaw', 'connect_dots', 'coloring', 'crossword'] }), comingSoon: bool(), puzzles: { type: 'array', items: ref('PuzzleItem') } }) } })), ...errors(401, 403) } }) },
+    '/puzzles/{id}/start': { post: op('Puzzles', 'Start a puzzle: what the app needs to play it; valid for 30 minutes', {
+      description: 'Word Search: the words in the profile’s content language (the other language when there are none; content.language says which). letters = one grid cell each: Gujarati letters are whole (conjuncts and vowel signs never split), English in capitals, no spaces. The app builds the grid. 404 PUZZLE_NOT_FOUND: unknown, not published or not for this age group. Rate limited: 60 a minute per IP.',
+      security: user, parameters: [idParam],
+      responses: { 201: ok('Started', obj({ sessionId: str({ format: 'uuid' }), expiresAt: str({ format: 'date-time' }), puzzle: obj({ id: int(), type: str(), title: ref('Bilingual'), featured: bool() }), content: obj({ language: str({ enum: ['en', 'gu'] }), words: { type: 'array', items: obj({ word: str({ example: 'સ્વામી' }), letters: { type: 'array', items: str(), example: ['સ્વા', 'મી'] }, hint: str({ nullable: true }) }) } }) })), ...errors(400, 401, 403, 404, 429) } }) },
+    '/puzzle-sessions/{id}/complete': { post: op('Puzzles', 'Complete a puzzle once: checked by the server; Sparks', {
+      description: 'foundWords (Word Search): every word from the start. sparksEarned includes featuredBonus; 0 with a reason: ALREADY_EARNED_TODAY (this puzzle, America/New_York game day) or NO_REWARD_SET. Errors: 400 PUZZLE_NOT_COMPLETE (details: found, total), WORD_NOT_IN_PUZZLE, PUZZLE_TOO_FAST (details: minSeconds; durationSeconds and the server’s clock since the start must both reach it); these leave the session open. 404 PUZZLE_SESSION_NOT_FOUND (also another profile’s), 409 PUZZLE_ALREADY_COMPLETED / PUZZLE_SESSION_EXPIRED. Rate limited: 60 a minute per IP.',
+      security: user, parameters: [{ name: 'id', in: 'path', required: true, schema: str({ format: 'uuid' }) }],
+      requestBody: body(obj({ foundWords: { type: 'array', maxItems: 20, items: str() }, durationSeconds: int({ minimum: 0, maximum: 86400 }), hintsUsed: int({ minimum: 0, maximum: 1000, default: 0 }) }, ['durationSeconds'])),
+      responses: { 200: ok('Completed', obj({ sessionId: str(), puzzleId: int({ nullable: true }), sparksEarned: int(), featuredBonus: int(), reason: str({ nullable: true, enum: ['ALREADY_EARNED_TODAY', 'NO_REWARD_SET', null] }), balance: ref('SparksBalance') })), ...errors(400, 401, 403, 404, 409, 429) } }) },
+    '/admin/puzzles': {
+      get: op('Admin Puzzles', 'Puzzles (drafts too)', {
+        security: admin, parameters: [{ name: 'type', in: 'query', schema: str({ enum: ['word_search'] }) }, { name: 'status', in: 'query', schema: str({ enum: ['draft', 'published'] }) }, { name: 'ageGroup', in: 'query', schema: str({ enum: AGE_GROUP_KEYS }) }, { name: 'search', in: 'query', schema: str({ description: 'Title' }) }, ...pageParams],
+        responses: { 200: ok('Puzzles', obj({ puzzles: { type: 'array', items: ref('AdminPuzzle') }, page: int(), pageSize: int(), total: int() })), ...errors(400, 401, 403) } }),
+      post: op('Admin Puzzles', 'Add a puzzle as a draft (audited puzzle.created)', {
+        description: 'Full Admin and Content Editor. At least one title; without sortOrder it goes last in its type.',
+        security: admin, requestBody: body(obj({ type: str({ enum: ['word_search'] }), titleEn: str({ maxLength: 100, nullable: true }), titleGu: str({ maxLength: 100, nullable: true }), ageGroups: { type: 'array', items: str({ enum: AGE_GROUP_KEYS }) }, sortOrder: int(), content: ref('WordSearchContent') }, ['type'])),
+        responses: { 201: ok('Created', obj({ puzzle: ref('AdminPuzzle') })), ...errors(400, 401, 403) } }),
+    },
+    '/admin/puzzles/{id}': {
+      get: op('Admin Puzzles', 'One puzzle', { security: admin, parameters: [idParam], responses: { 200: ok('Puzzle', obj({ puzzle: ref('AdminPuzzle') })), ...errors(401, 403, 404) } }),
+      patch: op('Admin Puzzles', 'Edit any fields but the type (audited puzzle.updated)', {
+        description: 'content is replaced as a whole when sent. A published puzzle must stay publishable (400 PUZZLE_NOT_PUBLISHABLE).',
+        security: admin, parameters: [idParam], requestBody: body(obj({ titleEn: str({ maxLength: 100, nullable: true }), titleGu: str({ maxLength: 100, nullable: true }), ageGroups: { type: 'array', items: str({ enum: AGE_GROUP_KEYS }) }, sortOrder: int(), content: ref('WordSearchContent') })),
+        responses: { 200: ok('Updated', obj({ puzzle: ref('AdminPuzzle') })), ...errors(400, 401, 403, 404) } }),
+      delete: op('Admin Puzzles', 'Delete a draft (Full Admin only; published → 409 PUZZLE_PUBLISHED; audited puzzle.deleted)', {
+        security: admin, parameters: [idParam], responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404, 409) } }),
+    },
+    '/admin/puzzles/{id}/publish': { post: op('Admin Puzzles', 'Publish (audited puzzle.published)', {
+      description: 'Needs both titles, at least 1 age group and at least 3 words in English or Gujarati (a started list needs 3): 400 PUZZLE_NOT_PUBLISHABLE. 409 STATUS_CONFLICT.',
+      security: admin, parameters: [idParam], responses: { 200: ok('Published', obj({ puzzle: ref('AdminPuzzle') })), ...errors(400, 401, 403, 404, 409) } }) },
+    '/admin/puzzles/{id}/unpublish': { post: op('Admin Puzzles', 'Back to draft (audited puzzle.unpublished)', {
+      security: admin, parameters: [idParam], responses: { 200: ok('Unpublished', obj({ puzzle: ref('AdminPuzzle') })), ...errors(401, 403, 404, 409) } }) },
+    '/admin/puzzles/featured': { get: op('Admin Puzzles', 'Featured puzzles by day (default: today, America/New_York, and later)', {
+      security: admin, parameters: [{ name: 'from', in: 'query', schema: str({ format: 'date' }) }, { name: 'to', in: 'query', schema: str({ format: 'date' }) }],
+      responses: { 200: ok('Featured', obj({ today: str({ format: 'date' }), featured: { type: 'array', items: ref('FeaturedPuzzle') } })), ...errors(400, 401, 403) } }) },
+    '/admin/puzzles/featured/{date}': {
+      put: op('Admin Puzzles', 'Set the Featured puzzle of a day (audited puzzle.featured_set)', {
+        description: 'Today or later (400 DATE_IN_PAST); the puzzle must be published (409 PUZZLE_NOT_PUBLISHED).',
+        security: admin, parameters: [{ name: 'date', in: 'path', required: true, schema: str({ format: 'date' }) }], requestBody: body(obj({ puzzleId: int() }, ['puzzleId'])),
+        responses: { 200: ok('Saved', ref('FeaturedPuzzle')), ...errors(400, 401, 403, 404, 409) } }),
+      delete: op('Admin Puzzles', 'Clear the Featured puzzle of a day (audited puzzle.featured_cleared)', {
+        security: admin, parameters: [{ name: 'date', in: 'path', required: true, schema: str({ format: 'date' }) }],
+        responses: { 200: ok('Cleared', obj({ cleared: bool(), date: str({ format: 'date' }) })), ...errors(400, 401, 403, 404) } }),
+    },
     // ---- Quizzes (Milestone 3, chunk 3.2) ----
     '/quizzes': { get: op('Quizzes', 'Quiz groups with at least 5 usable questions for the playing profile’s age group', {
       description: 'doneToday: the Sparks of this group were already earned today (game day, America/New_York); it can still be played. Parent area (no active profile) → 403 PROFILE_NOT_ACTIVE.',

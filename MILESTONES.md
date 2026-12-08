@@ -65,7 +65,9 @@
   - **Other:** `npm run seed:questions-sample` adds 10 placeholder questions per mode (`--remove` deletes them). Steps in `docs/postman-questions.md`.
 - [x] Question Bank public endpoint: `GET /questions/sample` rate limited (60 / minute per IP, 429 `RATE_LIMITED`)
 - [x] `POST /questions/check` removed (nothing used it and it gave quiz answers away); question stats now count in `POST /quiz-sessions/:id/submit` (migration 031)
-- [ ] Bhakti Blast, Cricket Quest and Puzzles: their own logged-in, server-side grading
+- [ ] Bhakti Blast and Cricket Quest: their own logged-in, server-side grading
+- [x] 3.3 Puzzles part 1, backend (contract 6.6, migration 032): framework for every puzzle type + Word Search. `GET /puzzles`, `POST /puzzles/:id/start` (Gujarati words as whole letters), `POST /puzzle-sessions/:id/complete` (every word, not too fast, once; Sparks once per puzzle per game day + Featured bonus, `puzzleRules` in `/admin/sparks/config`); `/admin/puzzles` (CRUD, publish, Featured per day; audited); `npm run seed:puzzles-sample`; Swagger; tests
+- [ ] Puzzles: Guess the Difference and Jigsaw backend; Admin Panel Puzzles section; the app
 - [x] 3.2 Quiz play backend (migrations 029, 030): `GET /quizzes`, `POST /quizzes/:groupId/start`, `POST /quiz-sessions/:id/submit` (server graded; Sparks from 50 %, once per quiz group per game day (America/New_York), both in `/admin/sparks/config` `quizRules`; first quiz with every question answered qualifies the referral). `POST /me/explore-import` no longer trusts Sparks entries.
 - [ ] Load Loyadham's question bank (200–350 questions) and the question pictures; remove the samples
 - [ ] Admin Panel Question Bank section; Quizzes, Learn, Puzzles and Bhakti Blast (later 3.x chunks); encrypted offline question pack (later chunk)

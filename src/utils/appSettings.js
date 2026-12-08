@@ -17,6 +17,13 @@ const QUIZ_SETTINGS = {
   quiz_rewards_per_group_per_day: { default: 1, min: 1, max: 100 },
 };
 
+/** When a puzzle earns Sparks (Admin → Sparks config, puzzleRules). Defaults TO BE CONFIRMED BY LOYADHAM. */
+const PUZZLE_SETTINGS = {
+  puzzle_min_seconds_per_word: { default: 3, min: 0, max: 60 },
+  puzzle_rewards_per_day: { default: 1, min: 1, max: 100 },
+  puzzle_featured_bonus: { default: 10, min: 0, max: 10000 },
+};
+
 const toValue = (def, raw) => {
   if (raw === null || raw === undefined) return def.nullable ? null : def.default;
   const n = Number(raw);
@@ -55,4 +62,4 @@ async function writeText(key, value, adminId) {
     [key, value, adminId]);
 }
 
-module.exports = { REFERRAL_SETTINGS, QUIZ_SETTINGS, readSettings, writeSettings, readText, writeText };
+module.exports = { REFERRAL_SETTINGS, QUIZ_SETTINGS, PUZZLE_SETTINGS, readSettings, writeSettings, readText, writeText };

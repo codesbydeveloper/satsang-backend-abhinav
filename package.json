@@ -14,6 +14,7 @@
     "seed:admin": "node scripts/seed-admin.js",
     "seed:dressup-placeholders": "node scripts/seed-dressup-placeholders.js",
     "seed:questions-sample": "node scripts/seed-questions-sample.js",
+    "seed:puzzles-sample": "node scripts/seed-puzzles-sample.js",
     "purge:retained-emails": "node scripts/purge-retained-emails.js",
     "preview:emails": "node scripts/preview-emails.js",
     "test": "node --test --test-concurrency=1 \"test/*.test.js\""
