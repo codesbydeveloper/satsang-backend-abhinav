@@ -31,3 +31,7 @@ setInterval(() => refreshAllAgeGroups().catch((e) => console.error('age-group re
 
 // Erase deleted accounts' retained emails once their RETAINED_EMAIL_DAYS are over: now and every 24 hours.
 schedulePurge();
+
+// Drop app-login failure counters whose window and block are over (hourly; housekeeping only).
+const { purgeOld: purgeLoginFailures } = require('./utils/loginThrottle');
+setInterval(() => purgeLoginFailures().catch((e) => console.error('login-failure purge failed', e)), 60 * 60 * 1000).unref();

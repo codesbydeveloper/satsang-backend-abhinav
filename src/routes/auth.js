@@ -7,14 +7,15 @@ const validate = require('../middleware/validate');
 const { requireAuth } = require('../middleware/auth');
 const { authLimiter, codeLimiter } = require('../middleware/rateLimit');
 const S = require('../utils/schemas');
-const { badRequest, unauthorized, forbidden, conflict } = require('../utils/errors');
+const { badRequest, unauthorized, forbidden, conflict, tooMany } = require('../utils/errors');
+const loginThrottle = require('../utils/loginThrottle');
 const { issueCode, consumeCode } = require('../utils/emailCodes');
 const { sendVerificationCode, sendPasswordResetCode } = require('../utils/mailer');
 const { revokeAllRefreshTokens, sha256 } = require('../utils/tokens');
 const { ageOn, ageGroupForDob, isValidDob } = require('../utils/ageGroup');
 const { grantSignupBonus } = require('../utils/signupBonus');
 const { ensureReferralCode } = require('../utils/referrals');
-const { checkUsername, lowerKey } = require('../utils/usernameFilter');
+const { checkUsername, lowerKey, USERNAME_RE } = require('../utils/usernameFilter');
 const { startSession, createRefresh, buildAuthResponse } = require('../utils/session');
 const { loadProfiles } = require('../utils/profiles');
 const { toSql } = require('../utils/time');
@@ -115,11 +116,54 @@ router.post('/resend-code', codeLimiter, validate(z.object({ email: S.email })),
   res.json({ ok: true }); // same answer whether or not the email exists
 });
 
-router.post('/login', authLimiter, validate(z.object({ email: S.email, password: z.string().min(1).max(200) })), async (req, res) => {
-  const account = (await query('SELECT * FROM accounts WHERE email = ?', [req.body.email]))[0];
+// identifier = email or username in one field. "email" is the deprecated name of the same field (app builds before
+// Dec 2026); identifier wins when both are sent. Only the shape is checked here: a malformed email or username is not
+// a 400, it gets the same 401 as a wrong password (below), so the answer never tells what kind of value failed.
+const loginSchema = z.object({
+  identifier: z.string().trim().min(1).max(254).optional(),
+  email: z.string().trim().min(1).max(254).optional(),
+  password: z.string().min(1).max(200),
+}).refine((v) => v.identifier || v.email, { path: ['identifier'], message: 'Enter your email or username' });
+
+const emailShape = z.email();
+
+/**
+ * The account an identifier logs in to, or null. Containing "@" → an email (usernames never contain "@").
+ * Otherwise a username, and only the username of an independent account's own profile: a child's username never
+ * logs in (child profiles have no login of their own), and a parent account has no username.
+ */
+async function accountForIdentifier(normalised) {
+  if (normalised.includes('@')) {
+    if (!emailShape.safeParse(normalised).success) return null;
+    return (await query('SELECT * FROM accounts WHERE email = ?', [normalised]))[0] || null;
+  }
+  if (!USERNAME_RE.test(normalised)) return null;
+  return (await query(
+    `SELECT a.* FROM profiles p JOIN accounts a ON a.id = p.account_id
+      WHERE p.username_lower = ? AND p.is_child = 0 AND a.account_type = 'adult' LIMIT 1`, [normalised]))[0] || null;
+}
+
+router.post('/login', authLimiter, validate(loginSchema), async (req, res) => {
+  const normalised = loginThrottle.normaliseIdentifier(req.body.identifier || req.body.email);
+  const key = loginThrottle.keyFor(normalised);
+  const wait = await loginThrottle.lockedSeconds(key);
+  if (wait) {
+    res.set('Retry-After', String(wait));
+    throw tooMany('RATE_LIMITED', 'Too many attempts. Please wait and try again.');
+  }
+  const account = await accountForIdentifier(normalised);
+  // unknown, malformed, a child's username or a wrong password: the same bcrypt work and the same 401
   const ok = await bcrypt.compare(req.body.password, account ? account.password_hash : DUMMY_HASH);
-  if (!account || !ok) throw unauthorized('INVALID_CREDENTIALS', 'Email or password is incorrect');
+  if (!account || !ok) {
+    await loginThrottle.recordFailure(key);
+    throw unauthorized('INVALID_CREDENTIALS', 'Username/email or password is incorrect');
+  }
   if (!account.email_verified_at) throw forbidden('EMAIL_NOT_VERIFIED', 'Please verify your email first');
+  // a successful login clears the counters of both ways into this account (its email and its own username)
+  const own = (await query('SELECT username_lower FROM profiles WHERE account_id = ? AND is_child = 0 ORDER BY id LIMIT 1', [account.id]))[0];
+  const keys = [loginThrottle.keyFor(account.email.toLowerCase())];
+  if (own && account.account_type === 'adult') keys.push(loginThrottle.keyFor(own.username_lower));
+  await loginThrottle.clearFailures([...new Set([key, ...keys])]);
   res.json(await startSession(account));
 });
 

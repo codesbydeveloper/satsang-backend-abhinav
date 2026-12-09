@@ -303,8 +303,22 @@ module.exports = {
       description: 'The first verification also reserves the 100 sign-up Sparks for the account (once; credited in Milestone 2).',
       requestBody: body(obj({ email: str(), code: str() }, ['email', 'code'])), responses: { 200: ok('Logged in', ref('AuthResponse')), ...errors(400, 429) } }) },
     '/auth/resend-code': { post: op('Auth', 'Send a new verification code, valid 15 minutes; earlier codes stop working (always answers ok)', { requestBody: body(obj({ email: str() }, ['email'])), responses: { 200: ok('ok'), ...errors(429) } }) },
-    '/auth/login': { post: op('Auth', 'Log in with email + password', {
-      requestBody: body(obj({ email: str(), password: str() }, ['email', 'password'])), responses: { 200: ok('Logged in', ref('AuthResponse')), ...errors(401, 403, 429) } }) },
+    '/auth/login': { post: op('Auth', 'Log in with email OR username + password', {
+      description: '`identifier` is the email or the username in one field: containing "@" → email, otherwise username (case-insensitive, '
+        + 'Gujarati usernames work). Only the username of an **independent** account logs in: a child profile\'s username never does '
+        + '(children have no login of their own; parents log in with their email). `email` is the deprecated name of the same field, '
+        + 'still accepted for older app builds; `identifier` wins when both are sent.\n\n'
+        + 'Errors: 401 `INVALID_CREDENTIALS` "Username/email or password is incorrect" — the same answer, after the same password check, '
+        + 'for an unknown email or username, a malformed one, a child\'s username and a wrong password. '
+        + '403 `EMAIL_NOT_VERIFIED` (only after the correct password). 400 `VALIDATION_ERROR` only when the identifier or password is '
+        + 'missing / empty / too long. 429 `RATE_LIMITED` with a `Retry-After` header (seconds): 10 failed logins for the same identifier '
+        + 'within 15 minutes block that identifier for 15 minutes, whether or not it belongs to an account; a successful login clears '
+        + 'the counter (for the account\'s email and username). The per-IP limit (30 per 15 minutes) also still applies.',
+      requestBody: body(obj({
+        identifier: str({ description: 'Email or username', example: 'ravi_k' }),
+        email: str({ deprecated: true, description: 'Deprecated: old name of identifier (email or username)' }),
+        password: str(),
+      }, ['password'])), responses: { 200: ok('Logged in', ref('AuthResponse')), ...errors(400, 401, 403, 429) } }) },
     '/auth/refresh': { post: op('Auth', 'Exchange a refresh token for a new pair (the old refresh token stops working). The session keeps its active profile; an independent session without one is moved into the account\'s own profile once it exists.', {
       requestBody: body(obj({ refreshToken: str() }, ['refreshToken'])), responses: { 200: ok('New tokens', ref('AuthResponse')), ...errors(401) } }) },
     '/auth/logout': { post: op('Auth', 'End this device session', { security: user, responses: { 200: ok('ok'), ...errors(401) } }) },
