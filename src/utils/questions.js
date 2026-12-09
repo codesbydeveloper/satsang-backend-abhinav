@@ -50,10 +50,18 @@ const optionSchema = z.object({
   correctPosition: z.number().int().min(1).max(8).nullable().optional(),
 });
 
-/** Every field of a question (create). PATCH uses .partial(). */
+const MAX_GROUPS = 20;   // quiz groups per question
+
+/**
+ * Every field of a question (create). PATCH uses .partial().
+ * modes / quizGroupIds: one question can be in both modes and several groups (migration 034). mode / quizGroupId are
+ * the older single-value fields, still accepted (= modes [mode] / quizGroupIds [quizGroupId]); the plural wins.
+ */
 const questionFields = {
-  mode: z.enum(MODES),
+  mode: z.enum(MODES).optional(),
+  modes: z.array(z.enum(MODES)).min(1, 'Choose at least one mode').max(MODES.length).optional(),
   quizGroupId: z.number().int().positive().nullable().optional(),
+  quizGroupIds: z.array(z.number().int().positive()).max(MAX_GROUPS).optional(),
   type: z.enum(TYPES),
   textEn: text(MAX.text).optional(),
   textGu: text(MAX.text).optional(),
@@ -67,12 +75,37 @@ const questionFields = {
   notes: text(MAX.notes).optional(),
   imageFileName: text(MAX.imageFileName).optional(),
 };
-const createSchema = z.object(questionFields);
+const createSchema = z.object(questionFields).refine((b) => b.mode || b.modes, { path: ['modes'], message: 'Choose at least one mode' });
 const patchSchema = z.object(questionFields).partial().refine((b) => Object.keys(b).length > 0, 'Send at least one field');
 
-/** A question as the rules see it (camelCase; options in author order). */
-const normalise = (q) => ({
-  mode: q.mode, quizGroupId: q.quizGroupId ?? null, type: q.type,
+/** Modes in a fixed order (MODES), without repeats. */
+const sortModes = (modes) => MODES.filter((m) => (modes || []).includes(m));
+/** The modes / group ids of a question body: the plural fields, else the older single ones. */
+const modesOf = (q) => sortModes(q.modes?.length ? q.modes : q.mode ? [q.mode] : []);
+const groupIdsOf = (q) => [...new Set((q.quizGroupIds ?? (q.quizGroupId != null ? [q.quizGroupId] : [])).map(Number))];
+
+/**
+ * PATCH body over the current question: an older single field sent alone (mode / quizGroupId) replaces the whole list,
+ * as it did before questions could have several.
+ */
+function mergePatch(current, body) {
+  const merged = { ...current, ...body };
+  if (body.mode !== undefined && body.modes === undefined) merged.modes = [body.mode];
+  if (body.quizGroupId !== undefined && body.quizGroupIds === undefined) merged.quizGroupIds = body.quizGroupId == null ? [] : [body.quizGroupId];
+  return merged;
+}
+
+/**
+ * A question as the rules see it (camelCase; options in author order). modes / quizGroupIds are the lists; mode and
+ * quizGroupId are their first values (also written to questions.mode / quiz_group_id for older code).
+ */
+const normalise = (q) => {
+  const modes = modesOf(q);
+  const quizGroupIds = groupIdsOf(q);
+  return normaliseRest(q, { modes, mode: modes[0] ?? null, quizGroupIds, quizGroupId: quizGroupIds[0] ?? null });
+};
+const normaliseRest = (q, ids) => ({
+  ...ids, type: q.type,
   textEn: clean(q.textEn), textGu: clean(q.textGu), explanationEn: clean(q.explanationEn), explanationGu: clean(q.explanationGu),
   difficulty: q.difficulty, useIn: q.useIn || 'both',
   ageGroups: [...new Set(q.ageGroups || [])].sort((a, b) => AGE_GROUP_KEYS.indexOf(a) - AGE_GROUP_KEYS.indexOf(b)),
@@ -102,6 +135,7 @@ const TYPE_LABEL = { multiple_choice: 'A multiple choice question', multi_select
 function structureProblems(q) {
   const out = [];
   const add = (field, message) => out.push({ field, message });
+  if (!q.modes || !q.modes.length) add('modes', 'Choose at least one mode (Satsang, Sanatan or both)');
   if (!q.textEn && !q.textGu) add('text', 'Write the question (English or Gujarati)');
   const n = q.options.length;
   const [min, max] = OPTION_LIMITS[q.type];
@@ -160,17 +194,21 @@ async function hydrate(rows, q = query) {
   const opts = await q('SELECT * FROM question_options WHERE question_id IN (?) ORDER BY question_id, sort_order, id', [ids]);
   const ages = await q('SELECT * FROM question_age_groups WHERE question_id IN (?)', [ids]);
   const stats = await q('SELECT * FROM question_stats WHERE question_id IN (?)', [ids]);
-  const groupIds = [...new Set(rows.map((r) => r.quiz_group_id).filter(Boolean))];
+  const links = await q('SELECT * FROM question_quiz_groups WHERE question_id IN (?) ORDER BY question_id, sort_order, quiz_group_id', [ids]);
+  const groupIds = [...new Set(links.map((l) => l.quiz_group_id))];
   const groups = groupIds.length ? await q('SELECT * FROM quiz_groups WHERE id IN (?)', [groupIds]) : [];
   return rows.map((r) => {
     const options = opts.filter((o) => o.question_id === r.id);
     const ageGroups = ages.filter((a) => a.question_id === r.id).map((a) => a.age_group)
       .sort((a, b) => AGE_GROUP_KEYS.indexOf(a) - AGE_GROUP_KEYS.indexOf(b));
+    const mine = links.filter((l) => l.question_id === r.id).map((l) => groups.find((g) => g.id === l.quiz_group_id)).filter(Boolean);
+    const modes = sortModes(String(r.modes || r.mode || '').split(','));
     return {
-      row: r, options, group: groups.find((g) => g.id === r.quiz_group_id) || null,
+      row: r, options, groups: mine, group: mine[0] || null,
       stats: stats.find((s) => s.question_id === r.id) || null,
       q: {
-        mode: r.mode, quizGroupId: r.quiz_group_id ?? null, type: r.question_type, textEn: r.text_en, textGu: r.text_gu,
+        modes, mode: modes[0] ?? null, quizGroupIds: mine.map((g) => Number(g.id)), quizGroupId: mine[0] ? Number(mine[0].id) : null,
+        type: r.question_type, textEn: r.text_en, textGu: r.text_gu,
         explanationEn: r.explanation_en, explanationGu: r.explanation_gu, difficulty: r.difficulty, useIn: r.use_in, ageGroups,
         options: options.map((o) => ({ id: Number(o.id), textEn: o.text_en, textGu: o.text_gu, isCorrect: !!o.is_correct,
           correctPosition: o.correct_position == null ? null : Number(o.correct_position) })),
@@ -188,11 +226,13 @@ const groupView = (g) => (g ? { id: Number(g.id), mode: g.mode, name: bi(g.name_
 
 /** The Admin Panel's view: everything, correct answers included, plus what still stops publishing. */
 function adminView(h) {
-  const { row: r, q, group, stats } = h;
+  const { row: r, q, group, groups, stats } = h;
   const answered = stats ? Number(stats.times_answered) : 0;
   const right = stats ? Number(stats.times_correct) : 0;
   return {
-    id: Number(r.id), mode: r.mode, quizGroup: groupView(group), type: r.question_type, status: r.status,
+    id: Number(r.id), modes: q.modes, quizGroups: groups.map(groupView),
+    mode: q.mode, quizGroup: groupView(group),   // older single-value fields: the first mode / group
+    type: r.question_type, status: r.status,
     text: bi(r.text_en, r.text_gu), explanation: bi(r.explanation_en, r.explanation_gu),
     difficulty: r.difficulty, useIn: r.use_in, ageGroups: q.ageGroups,
     options: q.options.map((o, i) => ({ id: o.id, text: bi(o.textEn, o.textGu), isCorrect: o.isCorrect, correctPosition: o.correctPosition, sortOrder: i + 1 })),
@@ -220,14 +260,16 @@ const shuffle = (a) => {
  * the explanation (it gives the answer away). Arrange items come shuffled (never in the correct order).
  */
 function appView(h) {
-  const { row: r, q, group } = h;
+  const { row: r, q, group, groups } = h;
   let options = q.options;
   if (q.type === 'arrange_order' && options.length > 1) {
     const right = [...options].sort((a, b) => a.correctPosition - b.correctPosition).map((o) => o.id).join();
     do options = shuffle(q.options); while (options.map((o) => o.id).join() === right);
   }
   return {
-    id: Number(r.id), mode: r.mode, quizGroup: groupView(group), type: r.question_type, difficulty: r.difficulty,
+    id: Number(r.id), modes: q.modes, quizGroups: groups.map(groupView),
+    mode: q.mode, quizGroup: groupView(group),   // older single-value fields: the first mode / group
+    type: r.question_type, difficulty: r.difficulty,
     text: bi(r.text_en, r.text_gu), image: imageView(r),
     options: options.map((o) => ({ id: o.id, text: bi(o.textEn, o.textGu) })),
   };
@@ -260,25 +302,38 @@ async function writeChildren(c, id, q) {
       [id, o.textEn, o.textGu, o.isCorrect ? 1 : 0, o.correctPosition, i + 1]);
   }
   for (const g of q.ageGroups) await c.query('INSERT INTO question_age_groups (question_id, age_group) VALUES (?,?)', [id, g]);
+  await c.query('DELETE FROM question_quiz_groups WHERE question_id = ?', [id]);
+  for (const [i, g] of (q.quizGroupIds || []).entries()) {
+    await c.query('INSERT INTO question_quiz_groups (question_id, quiz_group_id, sort_order) VALUES (?,?,?)', [id, g, i + 1]);
+  }
 }
 
 const columns = (q) => {
   const l = languages(q);
   return {
-    mode: q.mode, quiz_group_id: q.quizGroupId, question_type: q.type, text_en: q.textEn, text_gu: q.textGu,
+    // mode / quiz_group_id: the first mode / group, for older code (migration 034); modes + question_quiz_groups are read
+    mode: q.mode, modes: q.modes.join(','), quiz_group_id: q.quizGroupId, question_type: q.type, text_en: q.textEn, text_gu: q.textGu,
     explanation_en: q.explanationEn, explanation_gu: q.explanationGu, difficulty: q.difficulty, use_in: q.useIn,
     has_en: l.en ? 1 : 0, has_gu: l.gu ? 1 : 0, written_by: q.writtenBy, notes: q.notes, image_file_name: q.imageFileName,
   };
 };
 
-/** Checks that the quiz group exists and belongs to the question's mode. */
-async function checkGroup(c, q) {
-  if (q.quizGroupId == null) return null;
-  const g = (await c.query('SELECT * FROM quiz_groups WHERE id = ?', [q.quizGroupId]))[0];
-  if (!g) throw badRequest('QUIZ_GROUP_NOT_FOUND', 'That quiz group does not exist');
-  if (g.mode !== q.mode) throw badRequest('QUIZ_GROUP_MODE_MISMATCH', `That quiz group belongs to ${g.mode === 'satsang' ? 'Satsang' : 'Sanatan'} mode`);
-  return g;
+const modeLabel = (m) => (m === 'satsang' ? 'Satsang' : 'Sanatan');
+
+/** Checks that every quiz group exists and belongs to one of the question's modes. Returns the groups. */
+async function checkGroups(c, q) {
+  const ids = q.quizGroupIds || [];
+  if (!ids.length) return [];
+  const rows = await c.query('SELECT * FROM quiz_groups WHERE id IN (?)', [ids]);
+  const missing = ids.find((id) => !rows.some((g) => Number(g.id) === id));
+  if (missing !== undefined) throw badRequest('QUIZ_GROUP_NOT_FOUND', `Quiz group ${missing} does not exist`);
+  const wrong = rows.find((g) => !q.modes.includes(g.mode));
+  if (wrong) {
+    throw badRequest('QUIZ_GROUP_MODE_MISMATCH', `Quiz group "${wrong.name_en}" belongs to ${modeLabel(wrong.mode)} mode: add ${modeLabel(wrong.mode)} to the question's modes or choose another group`);
+  }
+  return ids.map((id) => rows.find((g) => Number(g.id) === id));
 }
+const checkGroup = checkGroups;   // older name
 
 /** Inserts a validated question (normalised) inside transaction `c`; returns its id. */
 async function insertQuestion(c, q, { adminId = null, status = 'draft', sample = false } = {}) {
@@ -362,11 +417,18 @@ async function counts({ useIn = null } = {}) {
   const params = [];
   if (useIn) { where.push("q.use_in IN (?, 'both')"); params.push(useIn); }
   const W = where.join(' AND ');
-  const byMode = await query(`SELECT q.mode, COUNT(*) AS n FROM questions q WHERE ${W} GROUP BY q.mode`, params);
-  const byAge = await query(`SELECT q.mode, a.age_group, COUNT(*) AS n FROM questions q JOIN question_age_groups a ON a.question_id = q.id WHERE ${W} GROUP BY q.mode, a.age_group`, params);
-  const byGroup = await query(`SELECT q.mode, q.quiz_group_id, COUNT(*) AS n FROM questions q WHERE ${W} GROUP BY q.mode, q.quiz_group_id`, params);
-  const byGroupAge = await query(`SELECT q.quiz_group_id, a.age_group, COUNT(*) AS n FROM questions q JOIN question_age_groups a ON a.question_id = q.id
-    WHERE ${W} AND q.quiz_group_id IS NOT NULL GROUP BY q.quiz_group_id, a.age_group`, params);
+  // A question in both modes counts in each mode; a question in several groups counts in each group.
+  const M = `JOIN (${MODES.map(() => 'SELECT ? AS m').join(' UNION ALL ')}) mm ON FIND_IN_SET(mm.m, q.modes)`;
+  const byMode = await query(`SELECT mm.m AS mode, COUNT(*) AS n FROM questions q ${M} WHERE ${W} GROUP BY mm.m`, [...MODES, ...params]);
+  const byAge = await query(`SELECT mm.m AS mode, a.age_group, COUNT(*) AS n FROM questions q ${M} JOIN question_age_groups a ON a.question_id = q.id
+    WHERE ${W} GROUP BY mm.m, a.age_group`, [...MODES, ...params]);
+  const byGroup = await query(`SELECT qg.quiz_group_id, COUNT(*) AS n FROM questions q JOIN question_quiz_groups qg ON qg.question_id = q.id
+    WHERE ${W} GROUP BY qg.quiz_group_id`, params);
+  const byGroupAge = await query(`SELECT qg.quiz_group_id, a.age_group, COUNT(*) AS n FROM questions q JOIN question_quiz_groups qg ON qg.question_id = q.id
+    JOIN question_age_groups a ON a.question_id = q.id WHERE ${W} GROUP BY qg.quiz_group_id, a.age_group`, params);
+  // "without a group" in a mode = in that mode but in no group of that mode
+  const noGroup = await query(`SELECT mm.m AS mode, COUNT(*) AS n FROM questions q ${M} WHERE ${W} AND NOT EXISTS (
+    SELECT 1 FROM question_quiz_groups qg JOIN quiz_groups g ON g.id = qg.quiz_group_id WHERE qg.question_id = q.id AND g.mode = mm.m) GROUP BY mm.m`, [...MODES, ...params]);
   const groups = await query('SELECT * FROM quiz_groups ORDER BY mode, sort_order, id');
   const cell = (n) => ({ published: Number(n || 0), warning: Number(n || 0) < MIN_PUBLISHED });
   const find = (rows, pred) => rows.find(pred)?.n;
@@ -379,14 +441,14 @@ async function counts({ useIn = null } = {}) {
         id: Number(g.id), name: bi(g.name_en, g.name_gu), active: !!g.is_active, ...cell(find(byGroup, (r) => r.quiz_group_id === g.id)),
         ageGroups: AGE_GROUPS.map((a) => ({ key: a.key, ...cell(find(byGroupAge, (r) => r.quiz_group_id === g.id && r.age_group === a.key)) })),
       })),
-      withoutGroup: Number(find(byGroup, (r) => r.mode === mode && r.quiz_group_id == null) || 0),
+      withoutGroup: Number(find(noGroup, (r) => r.mode === mode) || 0),
     })),
   };
 }
 
 module.exports = {
   MODES, TYPES, DIFFICULTIES, USE_IN, STATUSES, GROUP_TYPES, MIN_PUBLISHED, OPTION_LIMITS, MAX, DEFAULT_GROUPS, IMAGE_MAX_MB,
-  defaultGroupType, clean, createSchema, patchSchema, normalise, fillPositions, structureProblems, publishProblems, languages,
+  MAX_GROUPS, defaultGroupType, clean, createSchema, patchSchema, normalise, mergePatch, sortModes, modeLabel, checkGroups, fillPositions, structureProblems, publishProblems, languages,
   loadQuestion, hydrate, adminView, appView, groupView, correctIds, isRight, insertQuestion, updateQuestion, checkGroup, assertValid,
   uploadImage, inspectImage, removeImageIfUnused, counts, shuffle,
 };

@@ -22,8 +22,12 @@ const SESSION_MINUTES = 30;
 const rulesView = (s) => ({ minScorePercent: s.quiz_min_score_percent, rewardsPerGroupPerDay: s.quiz_rewards_per_group_per_day });
 const getRules = async (c) => rulesView(await readSettings(QUIZ_SETTINGS, c));
 
-/** Usable in a quiz for an age group: published, use in quizzes / both, active group. Params: [ageGroup]. */
-const USABLE = `FROM questions q JOIN quiz_groups g ON g.id = q.quiz_group_id AND g.is_active = 1
+/**
+ * Usable in a quiz for an age group: published, use in quizzes / both, in an active group of one of its modes (a question
+ * in a Satsang group and a Sanatan group is in both modes' quizzes; migration 034). Params: [ageGroup].
+ */
+const USABLE = `FROM questions q JOIN question_quiz_groups qg ON qg.question_id = q.id
+  JOIN quiz_groups g ON g.id = qg.quiz_group_id AND g.is_active = 1 AND FIND_IN_SET(g.mode, q.modes)
   JOIN question_age_groups a ON a.question_id = q.id AND a.age_group = ?
   WHERE q.status = 'published' AND q.use_in IN ('quizzes', 'both')`;
 
@@ -45,7 +49,7 @@ async function list(profile, { mode = null } = {}, now = new Date()) {
 }
 
 async function start(profile, groupId, now = new Date()) {
-  const rows = await query(`SELECT q.* ${USABLE} AND q.quiz_group_id = ? ORDER BY RAND() LIMIT ?`, [effectiveAgeGroup(profile), groupId, MAX_QUESTIONS]);
+  const rows = await query(`SELECT q.* ${USABLE} AND qg.quiz_group_id = ? ORDER BY RAND() LIMIT ?`, [effectiveAgeGroup(profile), groupId, MAX_QUESTIONS]);
   if (rows.length < MIN_QUESTIONS) throw notFound('QUIZ_NOT_FOUND', 'This quiz is not available');
   const picked = await Q.hydrate(rows);
   const key = picked.map(({ row, q }) => ({ id: Number(row.id), type: q.type, options: q.options, explanationEn: q.explanationEn, explanationGu: q.explanationGu }));
@@ -55,7 +59,8 @@ async function start(profile, groupId, now = new Date()) {
   await query('DELETE FROM quiz_sessions WHERE profile_id = ? AND submitted_at IS NULL AND expires_at < ?', [profile.id, toSql(addMinutes(now, -24 * 60))]);
   await query('INSERT INTO quiz_sessions (id, profile_id, quiz_group_id, questions, total, created_at, expires_at) VALUES (?,?,?,?,?,?,?)',
     [id, profile.id, groupId, JSON.stringify(key), key.length, toSql(now), toSql(expires)]);
-  return { sessionId: id, quizGroup: Q.groupView(picked[0].group), expiresAt: toSql(expires), total: key.length, questions: picked.map(Q.appView) };
+  const group = (await query('SELECT * FROM quiz_groups WHERE id = ?', [groupId]))[0];   // the quiz's group (a question may have several)
+  return { sessionId: id, quizGroup: Q.groupView(group), expiresAt: toSql(expires), total: key.length, questions: picked.map(Q.appView) };
 }
 
 /** answers: [{ questionId, optionIds }]; a question left out counts as wrong. */

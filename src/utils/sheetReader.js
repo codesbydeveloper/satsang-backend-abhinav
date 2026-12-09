@@ -87,10 +87,11 @@ const colIndex = (letters) => {
 const partName = (target) => (target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`);
 
 /**
- * Rows of the worksheet named `sheetName` (case-insensitive), else the first worksheet. Values are the cell text as
- * shown (shared / inline strings, numbers as stored, booleans TRUE/FALSE, formula results).
+ * Rows of the worksheet named `sheetName` (case-insensitive); else the first worksheet whose first non-empty row
+ * passes `isHeader(row)` (when given); else the first worksheet. Values are the cell text as shown (shared / inline
+ * strings, numbers as stored, booleans TRUE/FALSE, formula results).
  */
-function readXlsx(buf, sheetName = null) {
+function readXlsx(buf, sheetName = null, isHeader = null) {
   if (!Buffer.isBuffer(buf) || buf.length < 22 || buf.readUInt32LE(0) !== 0x04034b50) throw invalid();
   const entries = zipEntries(buf);
   const workbook = zipText(buf, entries, 'xl/workbook.xml');
@@ -99,14 +100,29 @@ function readXlsx(buf, sheetName = null) {
   const targets = new Map([...rels.matchAll(/<Relationship\b[^>]*>/g)].map((m) => [attr(m[0], 'Id'), attr(m[0], 'Target')]));
   const sheets = [...workbook.matchAll(/<sheet\b[^>]*>/g)].map((m) => ({ name: attr(m[0], 'name') || '', rid: attr(m[0], 'r:id') }));
   if (!sheets.length) throw invalid();
-  const wanted = (sheetName && sheets.find((s) => s.name.trim().toLowerCase() === sheetName.toLowerCase())) || sheets[0];
-  const target = targets.get(wanted.rid);
-  const xml = target && zipText(buf, entries, partName(target));
-  if (!xml) throw invalid();
-
   const sstXml = zipText(buf, entries, 'xl/sharedStrings.xml');
   const shared = sstXml ? [...sstXml.matchAll(/<si>([\s\S]*?)<\/si>|<si\/>/g)].map((m) => (m[1] ? itemText(m[1]) : '')) : [];
+  const rowsOf = (s) => {
+    const target = targets.get(s.rid);
+    const xml = target && zipText(buf, entries, partName(target));
+    if (!xml) throw invalid();
+    return sheetRows(xml, shared);
+  };
 
+  const named = sheetName && sheets.find((s) => s.name.trim().toLowerCase() === sheetName.toLowerCase());
+  if (named) return rowsOf(named);
+  if (isHeader) {
+    for (const s of sheets) {
+      const rows = rowsOf(s);
+      const head = rows.find((r) => r.some((v) => String(v).trim() !== ''));
+      if (head && isHeader(head)) return rows;
+    }
+  }
+  return rowsOf(sheets[0]);
+}
+
+/** The rows of one worksheet's XML. */
+function sheetRows(xml, shared) {
   const rows = [];
   for (const rm of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
     const r = Number(attr(`<row ${rm[1]}>`, 'r')) || rows.length + 1;
@@ -168,9 +184,9 @@ function readCsv(text) {
 }
 
 /** Rows of an uploaded .xlsx or .csv (by content: an .xlsx starts with the ZIP signature). */
-function readSheet(buf, sheetName) {
+function readSheet(buf, sheetName, isHeader = null) {
   if (!Buffer.isBuffer(buf) || !buf.length) throw badRequest('FILE_REQUIRED', 'Choose the question sheet (.xlsx or .csv) in the form field "file"');
-  if (buf.length >= 4 && buf.readUInt32LE(0) === 0x04034b50) return readXlsx(buf, sheetName);
+  if (buf.length >= 4 && buf.readUInt32LE(0) === 0x04034b50) return readXlsx(buf, sheetName, isHeader);
   const text = buf.toString('utf8');
   if (text.includes('\u0000')) throw invalid();
   return readCsv(text);

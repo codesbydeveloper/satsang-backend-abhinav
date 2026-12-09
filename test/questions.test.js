@@ -12,11 +12,17 @@ const { api, bearer } = h;
 const { readXlsx, readCsv } = require('../src/utils/sheetReader');
 const rateLimits = require('../src/middleware/rateLimit');
 const { seedSamples, removeSamples } = require('../src/utils/questionSamples');
+const { AGE_GROUP_KEYS: AGE_KEYS } = require('../src/utils/ageGroup');
 
 beforeEach(h.resetDb);
 after(() => h.pool.end());
 
-const TEMPLATE = path.join(__dirname, '..', 'docs', 'question-template', 'Satsang-Spark-Question-Template.xlsx');
+const TEMPLATE = path.join(__dirname, '..', 'docs', 'question-template', 'Satsang-Spark-Question-Template-old-layout.xlsx');   // the OLD layout (still imported)
+const NEW_TEMPLATE = path.join(__dirname, '..', 'docs', 'question-template', 'Satsang-Spark-Question-Template.xlsx');   // the NEW layout (Dec 2026)
+/** The exact headers of the client's new template, A … AA. */
+const NEW_HEADER = ['ENG. QUESTION', 'GUJ. QUESTION', 'ENG. OPT. 1', 'ENG. OPT. 2', 'ENG. OPT. 3', 'ENG. OPT. 4', 'ENG. OPT. 5', 'ENG. OPT. 6',
+  'GUJ. OPT. 1', 'GUJ. OPT. 2', 'GUJ. OPT. 3', 'GUJ. OPT. 4', 'GUJ. OPT. 5', 'GUJ. OPT. 6', 'CORRECT ANSWER', 'MODE', 'QUIZ GROUP / TOPIC',
+  'AGE GROUPS', 'DIFFICULTY', 'QUESTION TYPE', 'USE IN', 'IMAGE FILE NAME', 'WRITTEN BY', 'STATUS', 'NOTES', 'Q NO.', 'CHECK'];
 const auditRows = (action) => h.query('SELECT * FROM audit_log WHERE action = ? ORDER BY id', [action]);
 const details = (row) => (typeof row.details === 'string' ? JSON.parse(row.details) : row.details);
 async function admin(role = 'full_admin', email = 'boss@example.org') {
@@ -323,7 +329,7 @@ test('counts: published questions per mode / age group / quiz group, warning whe
 
 test('import: the client template as is → EXAMPLE rows skipped, nothing to import', async () => {
   const auth = await admin();
-  const r = await upload(auth, fs.readFileSync(TEMPLATE), 'Satsang-Spark-Question-Template.xlsx');
+  const r = await upload(auth, fs.readFileSync(TEMPLATE), 'Satsang-Spark-Question-Template-old-layout.xlsx');   // the OLD layout (still imported)
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.summary, { rows: 5, ready: 0, errors: 0, skipped: 5, newQuizGroups: [] });
   assert.ok(r.body.rows.every((x) => x.status === 'skipped' && x.reason === 'example'));
@@ -331,13 +337,14 @@ test('import: the client template as is → EXAMPLE rows skipped, nothing to imp
   const c = await confirm(auth, r.body.importId);
   assert.equal(c.status, 400);
   assert.equal(c.body.error.code, 'NOTHING_TO_IMPORT');
-  // template download: the client's file, and a CSV with the same header
+  // template download: the NEW layout's file, and a CSV with the same header (no explanation columns)
   const t = await api().get('/api/v1/admin/questions/template').set(auth).buffer(true).parse((res, cb) => { const b = []; res.on('data', (d) => b.push(d)); res.on('end', () => cb(null, Buffer.concat(b))); });
   assert.equal(t.status, 200);
-  assert.ok(t.body.equals(fs.readFileSync(TEMPLATE)));
+  assert.ok(t.body.equals(fs.readFileSync(NEW_TEMPLATE)));
   const tc = await api().get('/api/v1/admin/questions/template?format=csv').set(auth);
   assert.equal(tc.text.charCodeAt(0), 0xfeff);
-  assert.deepEqual(readCsv(tc.text)[0], templateHeader());
+  assert.deepEqual(readCsv(tc.text)[0], readXlsx(fs.readFileSync(NEW_TEMPLATE), 'Questions')[0]);
+  assert.deepEqual(readCsv(tc.text)[0], NEW_HEADER);
 });
 
 test('import: the template with its example rows marked "Reviewed - ready to import" → 5 drafts of all 4 types (xlsx as Excel saves it)', async () => {
@@ -437,7 +444,12 @@ test('import preview: row-by-row errors, only "Reviewed - ready to import" rows,
   const missing = await upload(auth, Buffer.from('Mode,Question\nSatsang,Hi\n'), 'x.csv');
   assert.equal(missing.status, 400);
   assert.equal(missing.body.error.code, 'SHEET_COLUMNS_MISSING');
-  assert.ok(missing.body.error.details.missing.includes('Correct answer'));
+  // neither layout matches: the missing headers of the closer one (a tie → the new layout)
+  assert.equal(missing.body.error.details.layout, 'new');
+  assert.ok(missing.body.error.details.missing.includes('CORRECT ANSWER'));
+  const oldish = await upload(auth, Buffer.from('Q No.,Status,Mode,Question (English),Question (Gujarati),Difficulty\n1,Draft,Satsang,Hi,હાય,Easy\n'), 'x.csv');
+  assert.equal(oldish.body.error.details.layout, 'old');
+  assert.ok(oldish.body.error.details.missing.includes('Correct answer'));
   assert.equal((await upload(auth, Buffer.from('hello'), 'x.txt')).body.error.code, 'FILE_TYPE_NOT_ALLOWED');
   assert.equal((await upload(auth, Buffer.from('PK\u0003\u0004 broken'), 'x.xlsx')).body.error.code, 'SHEET_INVALID');
   // another admin cannot confirm someone else's preview
@@ -450,15 +462,17 @@ test('import preview: row-by-row errors, only "Reviewed - ready to import" rows,
 
 // ---------------------------------------------------------------- export
 
-test('export: the template columns, UTF-8 BOM; export → import round trip gives the same questions', async () => {
+test('export: the NEW layout + explanation columns, UTF-8 BOM; export → import round trip gives the same questions', async () => {
   const auth = await admin();
+  const sabha = await groupId('satsang', 'Sabha 1-10');
   const gita = await groupId('sanatan', 'Bhagavad Gita');
-  await published(auth, mc({ textEn: '=SUM(1,2) is a formula?', explanationEn: 'Because, "quotes"', explanationGu: 'કારણ કે', writtenBy: 'Asha', notes: 'line 1\nline 2' }));
-  await published(auth, multi({ quizGroupId: gita, ageGroups: ['Shishu', 'Vadil', 'Yuvak/Yuvatis A'] }));
-  await create(auth, tf({ difficulty: 'hard', useIn: 'quizzes' }));
+  const festivals = await groupId('sanatan', 'Festivals');
+  await published(auth, mc({ quizGroupId: sabha, textEn: '=SUM(1,2) is a formula?', explanationEn: 'Because, "quotes"', explanationGu: 'કારણ કે', writtenBy: 'Asha', notes: 'line 1\nline 2' }));
+  await published(auth, multi({ quizGroupIds: [gita], ageGroups: ['Shishu', 'Vadil', 'Yuvak/Yuvatis A'] }));
+  await published(auth, tf({ modes: ['satsang', 'sanatan'], quizGroupIds: [sabha, festivals], ageGroups: AGE_KEYS, difficulty: 'hard', useIn: 'quizzes' }));
   await create(auth, arrange({ textGu: null, useIn: 'games', options: [OPT('B', 'બ', { correctPosition: 2 }), OPT('A', 'અ', { correctPosition: 1 }), OPT('C', null, { correctPosition: 3 })] }));
-  const pick = (q) => ({ mode: q.mode, type: q.type, text: q.text, explanation: q.explanation, difficulty: q.difficulty, useIn: q.useIn, ageGroups: q.ageGroups,
-    group: q.quizGroup?.id ?? null, writtenBy: q.writtenBy, notes: q.notes,
+  const pick = (q) => ({ modes: q.modes, type: q.type, text: q.text, explanation: q.explanation, difficulty: q.difficulty, useIn: q.useIn, ageGroups: q.ageGroups,
+    groups: q.quizGroups.map((g) => g.id), writtenBy: q.writtenBy, notes: q.notes,
     options: [...q.options].sort((a, b) => (a.correctPosition ?? a.sortOrder) - (b.correctPosition ?? b.sortOrder)).map((o) => [o.text, o.isCorrect, o.correctPosition]) });
   const before = (await api().get('/api/v1/admin/questions?sort=oldest').set(auth)).body.questions.map(pick);
 
@@ -468,23 +482,36 @@ test('export: the template columns, UTF-8 BOM; export → import round trip give
   assert.match(e.headers['content-disposition'], /satsang-spark-questions-\d{4}-\d{2}-\d{2}\.csv/);
   assert.equal(e.text.charCodeAt(0), 0xfeff);
   const rows = readCsv(e.text);
-  assert.deepEqual(rows[0], templateHeader());
+  assert.deepEqual(rows[0], [...NEW_HEADER, 'ENG. EXPLANATION', 'GUJ. EXPLANATION']);
   assert.equal(rows.length - 1 - (rows.at(-1).length === 1 ? 1 : 0), 4);
-  assert.equal(rows[1][17], "'=SUM(1,2) is a formula?");   // never a formula in Excel
-  assert.equal(rows[1][31], '1');
-  assert.equal(rows[2][31], '1,3');
-  assert.equal(rows[4][31], 'IN ORDER');
-  assert.deepEqual([rows[4][19], rows[4][21], rows[4][23]], ['A', 'B', 'C']);   // arrange: written in the correct order
-  assert.equal(rows[4][36], 'Add the Gujarati question');
-  assert.equal(rows[1][36], 'OK');
+  const C = (name) => rows[0].indexOf(name);
+  assert.equal(rows[1][C('ENG. QUESTION')], "'=SUM(1,2) is a formula?");   // never a formula in Excel
+  assert.equal(rows[1][C('CORRECT ANSWER')], '1');
+  assert.equal(rows[1][C('MODE')], 'Satsang');
+  assert.equal(rows[1][C('QUIZ GROUP / TOPIC')], 'Sabha 1-10');
+  assert.equal(rows[1][C('AGE GROUPS')], 'Bals / Balikas A (5-7), Bals / Balikas B (8-9)');
+  assert.equal(rows[1][C('ENG. EXPLANATION')], 'Because, "quotes"');
+  assert.equal(rows[2][C('CORRECT ANSWER')], '1,3');
+  assert.equal(rows[3][C('MODE')], 'Sanatan, Satsang');
+  assert.equal(rows[3][C('QUIZ GROUP / TOPIC')], 'Sabha 1-10, Festivals');
+  assert.equal(rows[3][C('AGE GROUPS')], 'All Age Groups');
+  assert.equal(rows[4][C('CORRECT ANSWER')], 'IN ORDER');
+  assert.deepEqual([rows[4][C('ENG. OPT. 1')], rows[4][C('ENG. OPT. 2')], rows[4][C('ENG. OPT. 3')]], ['A', 'B', 'C']);   // arrange: written in the correct order
+  assert.equal(rows[4][C('CHECK')], 'Add the Gujarati question');
+  assert.equal(rows[1][C('CHECK')], 'OK');
+  assert.equal(rows[1][C('STATUS')], 'Reviewed - Ready to Import');
   assert.equal((await auditRows('question.exported')).length, 1);
 
   await h.query('DELETE FROM questions');
   const p = await upload(auth, Buffer.from(e.text, 'utf8'), 'export.csv');
-  assert.equal(p.body.summary.ready, 4, JSON.stringify(p.body.rows));
+  assert.equal(p.body.summary.ready, 3, JSON.stringify(p.body.rows));
+  // the incomplete draft: the new layout needs both languages, in pairs
+  const bad = p.body.rows.find((x) => x.row === 5);
+  assert.equal(bad.status, 'error');
+  assert.deepEqual(bad.errors.map((x) => x.column).sort(), ['GUJ. OPT. 3', 'GUJ. QUESTION']);
   assert.equal((await confirm(auth, p.body.importId)).status, 201);
   const afterRows = (await api().get('/api/v1/admin/questions?sort=oldest').set(auth)).body.questions;
-  assert.deepEqual(afterRows.map(pick), before);
+  assert.deepEqual(afterRows.map(pick), before.slice(0, 3));
   assert.ok(afterRows.every((q) => q.status === 'draft'));
 });
 
@@ -515,7 +542,7 @@ test('app: sample never sends correct answers (nor explanation or the arrange or
   assert.notDeepEqual(shown.options.map((o) => o.id), right);   // shuffled, never the answer
   assert.deepEqual([...shown.options.map((o) => o.id)].sort((x, y) => x - y), [...right].sort((x, y) => x - y));
   // option ids of an arrange question do not give the order away either: across several questions they are not always ascending
-  assert.deepEqual(Object.keys(shown).sort(), ['difficulty', 'id', 'image', 'mode', 'options', 'quizGroup', 'text', 'type']);
+  assert.deepEqual(Object.keys(shown).sort(), ['difficulty', 'id', 'image', 'mode', 'modes', 'options', 'quizGroup', 'quizGroups', 'text', 'type']);
 
   // filters
   assert.equal((await api().get('/api/v1/questions/sample?mode=satsang&ageGroup=Vadil')).body.count, 0);

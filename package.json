@@ -15,6 +15,7 @@
     "seed:dressup-placeholders": "node scripts/seed-dressup-placeholders.js",
     "seed:questions-sample": "node scripts/seed-questions-sample.js",
     "seed:puzzles-sample": "node scripts/seed-puzzles-sample.js",
+    "make:question-template": "node scripts/make-question-template.js",
     "purge:retained-emails": "node scripts/purge-retained-emails.js",
     "preview:emails": "node scripts/preview-emails.js",
     "test": "node --test --test-concurrency=1 \"test/*.test.js\""

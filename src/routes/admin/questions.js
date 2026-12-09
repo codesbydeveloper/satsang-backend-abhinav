@@ -60,10 +60,10 @@ const listSchema = filterSchema.extend({
 function where(f) {
   const w = [];
   const p = [];
-  if (f.mode) { w.push('q.mode = ?'); p.push(f.mode); }
+  if (f.mode) { w.push('FIND_IN_SET(?, q.modes)'); p.push(f.mode); }   // a question in both modes matches either
   if (f.ageGroup) { w.push('EXISTS (SELECT 1 FROM question_age_groups a WHERE a.question_id = q.id AND a.age_group = ?)'); p.push(f.ageGroup); }
-  if (f.quizGroupId === 'none') w.push('q.quiz_group_id IS NULL');
-  else if (f.quizGroupId) { w.push('q.quiz_group_id = ?'); p.push(f.quizGroupId); }
+  if (f.quizGroupId === 'none') w.push('NOT EXISTS (SELECT 1 FROM question_quiz_groups qg WHERE qg.question_id = q.id)');
+  else if (f.quizGroupId) { w.push('EXISTS (SELECT 1 FROM question_quiz_groups qg WHERE qg.question_id = q.id AND qg.quiz_group_id = ?)'); p.push(f.quizGroupId); }
   for (const [k, col] of [['difficulty', 'q.difficulty'], ['type', 'q.question_type'], ['status', 'q.status'], ['useIn', 'q.use_in']]) {
     if (f[k]?.length) { w.push(`${col} IN (?)`); p.push(f[k]); }
   }
@@ -94,7 +94,7 @@ router.get('/counts', validate(z.object({ useIn: z.enum(['quizzes', 'games']).op
 router.get('/template', validate(z.object({ format: z.enum(['xlsx', 'csv']).default('xlsx') }), 'query'), async (req, res) => {
   if (req.validated.query.format === 'csv') {
     res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="Satsang-Spark-Question-Template.csv"' });
-    return res.send(I.toCsv([]));
+    return res.send(I.toCsv([], { template: true }));
   }
   if (!fs.existsSync(TEMPLATE)) throw notFound('TEMPLATE_NOT_FOUND', 'The question template file is missing on the server');
   res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -132,7 +132,8 @@ router.post('/import/preview', uploadSheet, async (req, res) => {
   if (!file) throw badRequest('FILE_REQUIRED', 'Choose the question sheet (.xlsx or .csv) in the form field "file"');
   const ext = path.extname(file.originalname || '').slice(1).toLowerCase();
   if (!['xlsx', 'csv'].includes(ext)) throw badRequest('FILE_TYPE_NOT_ALLOWED', 'Upload the question sheet as .xlsx or .csv', { extension: ext || null, allowed: ['xlsx', 'csv'] });
-  const records = I.sheetRecords(readSheet(file.buffer, 'Questions'));
+  // tab "Questions", else the first tab whose header matches a layout (Google Sheets may name it otherwise)
+  const records = I.sheetRecords(readSheet(file.buffer, 'Questions', I.isHeaderRow));
   const results = await I.analyse(records, { query });
   const id = crypto.randomBytes(16).toString('hex');
   const fileName = String(file.originalname || '').slice(0, 255);
@@ -166,7 +167,8 @@ router.post('/import/:importId/confirm', validate(z.object({ importId: z.string(
         made.set(key, Number(g.insertId));
         created.push({ id: Number(g.insertId), mode: r.question.mode, name: r.groupName });
       }
-      r.question.quizGroupId = made.get(key);
+      r.question = Q.normalise({ ...r.question, quizGroupIds: [made.get(key)] });
+      r.quizGroupNames = [r.groupName];
     }
     const ids = [];
     for (const r of ready) ids.push(await Q.insertQuestion(c, r.question, { adminId: req.admin.id }));
@@ -190,7 +192,7 @@ router.post('/', validate(Q.createSchema), async (req, res) => {
     return Q.insertQuestion(c, q, { adminId: req.admin.id });
   });
   const view = await out(id);
-  await audit(req, 'question.created', { entityType: 'question', entityId: id, details: { mode: q.mode, type: q.type, textEn: q.textEn, textGu: q.textGu } });
+  await audit(req, 'question.created', { entityType: 'question', entityId: id, details: { modes: q.modes, type: q.type, textEn: q.textEn, textGu: q.textGu } });
   res.status(201).json({ question: view });
 });
 
@@ -203,7 +205,7 @@ router.patch('/:id', validate(idParam, 'params'), validate(Q.patchSchema), async
   const id = qid(req);
   const { before, after } = await tx(async (c) => {
     const cur = await Q.loadQuestion(id, c.query, { lock: true });
-    const merged = { ...cur.q, ...req.body };
+    const merged = Q.mergePatch(cur.q, req.body);
     if (req.body.type && !req.body.options && req.body.type !== cur.q.type) throw badRequest('OPTIONS_REQUIRED', 'Send the options again when the question type changes');
     const q = Q.fillPositions(Q.normalise(merged));
     Q.assertValid(q, { published: cur.row.status === 'published' });
@@ -265,7 +267,7 @@ router.delete('/:id', validate(idParam, 'params'), async (req, res) => {
   }
   await query('DELETE FROM questions WHERE id = ?', [id]);
   await Q.removeImageIfUnused(cur.row.image_path);
-  await audit(req, 'question.deleted', { entityType: 'question', entityId: id, details: { mode: cur.row.mode, type: cur.row.question_type, textEn: cur.row.text_en, textGu: cur.row.text_gu } });
+  await audit(req, 'question.deleted', { entityType: 'question', entityId: id, details: { modes: cur.q.modes, type: cur.row.question_type, textEn: cur.row.text_en, textGu: cur.row.text_gu } });
   res.json({ deleted: true, archived: false, id });
 });
 

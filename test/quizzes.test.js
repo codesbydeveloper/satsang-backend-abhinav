@@ -132,7 +132,7 @@ test('start: at most 10 questions, 30 minutes, and never an answer or explanatio
   assert.equal(new Set(r.body.questions.map((q) => q.id)).size, 10);
   assert.ok(Math.abs(Date.parse(r.body.expiresAt) - Date.now() - 30 * 60000) < 60000);
   for (const q of r.body.questions) {
-    assert.deepEqual(Object.keys(q).sort(), ['difficulty', 'id', 'image', 'mode', 'options', 'quizGroup', 'text', 'type']);
+    assert.deepEqual(Object.keys(q).sort(), ['difficulty', 'id', 'image', 'mode', 'modes', 'options', 'quizGroup', 'quizGroups', 'text', 'type']);
     for (const o of q.options) assert.deepEqual(Object.keys(o).sort(), ['id', 'text']);
     if (q.type === 'arrange_order') assert.notDeepEqual(q.options.map((o) => o.id), Q.correctIds((await Q.loadQuestion(q.id)).q));
   }

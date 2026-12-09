@@ -23,8 +23,8 @@ const view = (g, n = {}) => ({
   createdAt: g.created_at, updatedBy: g.updated_by == null ? null : Number(g.updated_by), updatedAt: g.updated_at,
 });
 async function withCounts(groups) {
-  const n = await query(`SELECT quiz_group_id AS id, COUNT(*) AS total, SUM(status = 'published') AS published FROM questions
-    WHERE quiz_group_id IS NOT NULL GROUP BY quiz_group_id`);
+  const n = await query(`SELECT qg.quiz_group_id AS id, COUNT(*) AS total, SUM(q.status = 'published') AS published
+    FROM question_quiz_groups qg JOIN questions q ON q.id = qg.question_id GROUP BY qg.quiz_group_id`);
   return groups.map((g) => view(g, n.find((x) => x.id === g.id)));
 }
 const load = async (id, q = query) => {
@@ -92,7 +92,7 @@ router.patch('/:id', validate(idParam, 'params'), validate(z.object({
 router.delete('/:id', validate(idParam, 'params'), async (req, res) => {
   if (req.admin.role !== 'full_admin') throw forbidden('ROLE_FORBIDDEN', 'Only a Full Admin can delete quiz groups');
   const g = await load(req.validated.params.id);
-  const n = Number((await query('SELECT COUNT(*) AS n FROM questions WHERE quiz_group_id = ?', [g.id]))[0].n);
+  const n = Number((await query('SELECT COUNT(*) AS n FROM question_quiz_groups WHERE quiz_group_id = ?', [g.id]))[0].n);
   if (n) throw conflict('QUIZ_GROUP_IN_USE', `${n} question(s) use this quiz group: move them or deactivate the group instead`);
   try {
     await query('DELETE FROM quiz_groups WHERE id = ?', [g.id]);

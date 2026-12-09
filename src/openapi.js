@@ -145,7 +145,10 @@ module.exports = {
       AdminQuizGroup: { allOf: [ref('QuizGroup'), obj({ active: bool(), sortOrder: int(), questions: int({ description: 'Questions using it (any status)' }), published: int(), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
       QuestionImage: obj({ url: str(), version: str(), width: int(), height: int() }),
       QuestionInput: obj({
-        mode: str({ enum: ['sanatan', 'satsang'] }), quizGroupId: int({ nullable: true, description: 'A group of the same mode (400 QUIZ_GROUP_MODE_MISMATCH / QUIZ_GROUP_NOT_FOUND)' }),
+        modes: { type: 'array', minItems: 1, items: str({ enum: ['sanatan', 'satsang'] }), description: 'One or both modes: one question can be in Satsang AND Sanatan (no copy needed). Send modes or mode.' },
+        quizGroupIds: { type: 'array', maxItems: 20, items: int(), description: 'Zero or more quiz groups; each must belong to one of the modes (400 QUIZ_GROUP_MODE_MISMATCH / QUIZ_GROUP_NOT_FOUND). A question is in the quizzes of each of its groups, so a question in a Satsang and a Sanatan group appears in both modes.' },
+        mode: str({ enum: ['sanatan', 'satsang'], deprecated: true, description: 'Older single-mode field = modes [mode]; modes wins. On PATCH, sending only mode replaces the whole list.' }),
+        quizGroupId: int({ nullable: true, deprecated: true, description: 'Older single-group field = quizGroupIds [quizGroupId] (null = none); quizGroupIds wins. On PATCH, sending only quizGroupId replaces the whole list.' }),
         type: str({ enum: ['multiple_choice', 'multi_select', 'true_false', 'arrange_order'] }),
         textEn: str({ maxLength: 1000, nullable: true }), textGu: str({ maxLength: 1000, nullable: true }),
         explanationEn: str({ maxLength: 2000, nullable: true }), explanationGu: str({ maxLength: 2000, nullable: true, description: 'Shown after the quiz (POST /quiz-sessions/{id}/submit)' }),
@@ -154,9 +157,11 @@ module.exports = {
         options: { type: 'array', maxItems: 8, items: obj({ textEn: str({ maxLength: 500, nullable: true }), textGu: str({ maxLength: 500, nullable: true }), isCorrect: bool(), correctPosition: int({ minimum: 1, maximum: 8, nullable: true, description: 'arrange_order only; leave out on every item = the items are written in the correct order' }) }) },
         writtenBy: str({ maxLength: 100, nullable: true }), notes: str({ maxLength: 1000, nullable: true }),
         imageFileName: str({ maxLength: 255, nullable: true, description: 'The picture named in the sheet; publishing waits until it is uploaded (PUT /admin/questions/{id}/image)' }),
-      }, ['mode', 'type', 'difficulty', 'options']),
+      }, ['type', 'difficulty', 'options']),
       AdminQuestion: obj({
-        id: int(), mode: str(), quizGroup: { ...ref('QuizGroup'), nullable: true }, type: str(), status: str({ enum: ['draft', 'published', 'archived'] }),
+        id: int(), modes: { type: 'array', items: str({ enum: ['sanatan', 'satsang'] }), description: 'Every mode of the question' }, quizGroups: { type: 'array', items: ref('QuizGroup'), description: 'Every quiz group of the question' },
+        mode: str({ deprecated: true, description: 'The first of modes' }), quizGroup: { ...ref('QuizGroup'), nullable: true, deprecated: true, description: 'The first of quizGroups' },
+        type: str(), status: str({ enum: ['draft', 'published', 'archived'] }),
         text: ref('Bilingual'), explanation: ref('Bilingual'), difficulty: str(), useIn: str(), ageGroups: { type: 'array', items: str() },
         options: { type: 'array', items: obj({ id: int(), text: ref('Bilingual'), isCorrect: bool(), correctPosition: int({ nullable: true }), sortOrder: int() }) },
         languages: obj({ en: bool(), gu: bool() }, ['en', 'gu']), image: { ...ref('QuestionImage'), nullable: true }, imageFileName: str({ nullable: true }),
@@ -166,7 +171,9 @@ module.exports = {
         createdBy: int({ nullable: true }), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }), publishedAt: str({ nullable: true }),
       }),
       AppQuestion: obj({
-        id: int(), mode: str(), quizGroup: { ...ref('QuizGroup'), nullable: true }, type: str({ enum: ['multiple_choice', 'multi_select', 'true_false', 'arrange_order'] }), difficulty: str(),
+        id: int(), modes: { type: 'array', items: str({ enum: ['sanatan', 'satsang'] }), description: 'Every mode of the question' }, quizGroups: { type: 'array', items: ref('QuizGroup'), description: 'Every quiz group of the question' },
+        mode: str({ deprecated: true, description: 'The first of modes' }), quizGroup: { ...ref('QuizGroup'), nullable: true, deprecated: true, description: 'The first of quizGroups' },
+        type: str({ enum: ['multiple_choice', 'multi_select', 'true_false', 'arrange_order'] }), difficulty: str(),
         text: ref('Bilingual'), image: { ...ref('QuestionImage'), nullable: true },
         options: { type: 'array', items: obj({ id: int(), text: ref('Bilingual') }), description: 'Never says which is correct. arrange_order items come shuffled (never in the correct order).' },
       }),
@@ -174,10 +181,12 @@ module.exports = {
         summary: obj({ rows: int({ description: 'Non-empty data rows' }), ready: int(), errors: int(), skipped: int(), newQuizGroups: { type: 'array', items: obj({ mode: str(), name: str() }) } }),
         rows: { type: 'array', items: obj({
           row: int({ description: 'Sheet row number (header = 1)' }), status: str({ enum: ['ready', 'error', 'skipped'] }),
-          reason: str({ enum: ['example', 'not_ready', 'already_in_bank'], description: 'skipped rows: EXAMPLE row / Status is not "Reviewed - ready to import" (sheetStatus) / the same mode + question text is already in the bank (questionId)' }),
+          reason: str({ enum: ['example', 'not_ready', 'already_in_bank'], description: 'skipped rows: EXAMPLE row / STATUS is not "Reviewed - Ready to Import" (sheetStatus) / the same English or Gujarati question text is already in the bank in a mode they share (questionId)' }),
           sheetStatus: str(), questionId: int(),
           errors: { type: 'array', items: obj({ column: str(), message: str() }) }, warnings: { type: 'array', items: obj({ column: str({ nullable: true }), message: str() }) },
-          question: obj({ mode: str(), type: str(), text: ref('Bilingual'), quizGroup: str({ nullable: true, description: 'Name of a group that will be created' }), quizGroupId: int({ nullable: true }), ageGroups: { type: 'array', items: str() }, options: int() }),
+          question: obj({ modes: { type: 'array', items: str() }, mode: str({ description: 'The first of modes' }), type: str(), text: ref('Bilingual'),
+            quizGroup: str({ nullable: true, description: 'Old layout only: name of a group that will be created' }), quizGroupId: int({ nullable: true, description: 'The first of quizGroupIds' }),
+            quizGroupIds: { type: 'array', items: int() }, quizGroups: { type: 'array', items: str(), description: 'Group names' }, ageGroups: { type: 'array', items: str() }, options: int() }),
         }) },
       }),
       QuestionCountCell: obj({ published: int(), warning: bool({ description: 'Fewer than 20 published' }) }),
@@ -954,15 +963,20 @@ module.exports = {
       responses: { 200: ok('Counts', obj({ threshold: int({ example: 20 }), useIn: str(), modes: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ mode: str(), withoutGroup: int(),
         ageGroups: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ key: str(), label: str() })] } },
         quizGroups: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ id: int(), name: ref('Bilingual'), active: bool(), ageGroups: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ key: str() })] } } })] } } })] } } })), ...errors(401, 403) } }) },
-    '/admin/questions/template': { get: op('Admin Questions', "Download the client's question template (.xlsx; format=csv: the same header as CSV)", {
+    '/admin/questions/template': { get: op('Admin Questions', "Download the client's question template, NEW layout (.xlsx with How to fill / Questions / Lists tabs; format=csv: the same header as CSV)", {
       security: admin, parameters: [{ name: 'format', in: 'query', schema: str({ enum: ['xlsx', 'csv'], default: 'xlsx' }) }],
       responses: { 200: { description: 'The file', content: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { schema: str({ format: 'binary' }) }, 'text/csv': { schema: str() } } }, ...errors(401, 403, 404) } }) },
-    '/admin/questions/export.csv': { get: op('Admin Questions', 'Export the filtered questions in the template columns (CSV, UTF-8 BOM; audited question.exported)', {
-      description: 'Same filters as the list, every page. Status: "Reviewed - ready to import" (draft / published) or "Archived", so the file can be imported again. Correct answer: 2 / 1,3 / 1 or 2 / IN ORDER (arrange items written in the correct order). Check: OK or what stops publishing. Text starting with = + - @ gets a leading apostrophe (taken off again on import).',
+    '/admin/questions/export.csv': { get: op('Admin Questions', 'Export the filtered questions in the NEW template layout + ENG. EXPLANATION / GUJ. EXPLANATION (CSV, UTF-8 BOM; audited question.exported)', {
+      description: 'Same filters as the list, every page. Columns A … AA of the new template, then ENG. EXPLANATION and GUJ. EXPLANATION (not in the client template; read back when present). STATUS: "Reviewed - Ready to Import" (draft / published) or "Archived", so the file can be imported again. MODE: "Satsang", "Sanatan" or "Sanatan, Satsang". QUIZ GROUP / TOPIC: names with commas. AGE GROUPS: labels with commas, or "All Age Groups". CORRECT ANSWER: 2 / 1,3 / 1 or 2 / IN ORDER (arrange items written in the correct order). CHECK: OK or what stops publishing. Text starting with = + - @ gets a leading apostrophe (taken off again on import). Incomplete drafts (one language missing) come back as row errors, because the new layout needs both languages.',
       security: admin, parameters: ['mode', 'ageGroup', 'quizGroupId', 'difficulty', 'type', 'status', 'useIn', 'sample', 'search', 'sort'].map((n) => ({ name: n, in: 'query', schema: str() })),
       responses: { 200: { description: 'CSV file', content: { 'text/csv': { schema: str() } } }, ...errors(400, 401, 403) } }) },
-    '/admin/questions/import/preview': { post: op('Admin Questions', 'Upload the question sheet (.xlsx tab "Questions", or .csv) and check every row; nothing is saved yet', {
-      description: 'Columns as in the template (matched by header name; Q No., Written by, Notes, Check, Image file name and the explanations may be left out; else 400 SHEET_COLUMNS_MISSING { missing }). Only rows with Status "Reviewed - ready to import" are imported; EXAMPLE rows and other statuses are skipped and listed. Age groups: Y under each one. A new Quiz group / Topic name becomes a new group on confirm (warning). Rows already in the bank (same mode + English or Gujarati question) are skipped; the same question twice in the sheet is an error. 400 FILE_REQUIRED / FILE_TYPE_NOT_ALLOWED / SHEET_INVALID / SHEET_EMPTY / SHEET_TOO_LARGE (5000 rows), 413 FILE_TOO_LARGE (5 MB). The preview is kept 1 hour for the same admin.',
+    '/admin/questions/import/preview': { post: op('Admin Questions', 'Upload the question sheet (.xlsx: tab "Questions", else the first tab whose header matches; or .csv) and check every row; nothing is saved yet', {
+      description: 'Two layouts, told apart by the header NAMES (case, spaces and dots do not matter; never by column letters); neither → 400 SHEET_COLUMNS_MISSING { layout, missing }. '
+        + '**New layout (client template, Dec 2026):** ENG. QUESTION, GUJ. QUESTION, ENG. OPT. 1-6, GUJ. OPT. 1-6, CORRECT ANSWER, MODE, QUIZ GROUP / TOPIC, AGE GROUPS, DIFFICULTY, QUESTION TYPE, USE IN, STATUS (required); IMAGE FILE NAME, WRITTEN BY, NOTES, Q NO., CHECK, ENG. EXPLANATION, GUJ. EXPLANATION (optional; Q NO. and CHECK are ignored). '
+        + 'MODE, QUIZ GROUP / TOPIC and AGE GROUPS take several values with commas: one question can be in both modes. Each quiz group must already exist and belong to one of the chosen modes (needed unless USE IN is Games). AGE GROUPS: labels such as "Bals / Balikas A (5-7)" (spaces, dashes and the bracket do not matter) or "All Age Groups". '
+        + 'Row errors: a missing English or Gujarati question, an option filled in one language only, a gap in the options, an answer pointing to a blank option, a wrong answer format, unknown MODE / QUESTION TYPE / DIFFICULTY / USE IN / AGE GROUPS / quiz group values, a group of another mode. True / False: the options may be blank (True / સાચું, False / ખોટું are added); answer 1 or 2. Arrange in Order: items in the correct order, answer IN ORDER (the app gets them shuffled). '
+        + '**Old layout:** Q No. … Check with one Y column per age group, one mode, one group (an unknown group name becomes a new group of that mode), read as before. '
+        + 'Both layouts: only rows whose STATUS is "Reviewed - Ready to Import" (any case, - or –) are imported; EXAMPLE rows and other statuses are skipped and listed. A question already in the bank (same English or Gujarati text in a shared mode) is skipped, so a sheet can be uploaded again. The preview is kept for 1 hour; confirm imports the ready rows as drafts.',
       security: admin, requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary', description: '.xlsx or .csv, ≤ 5 MB' }) }, ['file']) } } },
       responses: { 200: ok('Preview', { allOf: [obj({ importId: str(), fileName: str(), expiresAt: str() }), ref('QuestionImportReport')] }), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403) } }) },
     '/admin/questions/import/{importId}/confirm': { post: op('Admin Questions', 'Import the ready rows of a preview as DRAFTS (checked again; audited question.imported)', {

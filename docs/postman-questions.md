@@ -80,6 +80,14 @@ curl -X POST http://localhost:3000/api/v1/admin/questions -H "Authorization: Bea
              {"textEn":"Gunatitanand Swami","textGu":"ગુણાતીતાનંદ સ્વામી"},
              {"textEn":"Gopalanand Swami","textGu":"ગોપાળાનંદ સ્વામી"}]}'
 
+# one question in BOTH modes (no copy): modes + quiz groups of each mode (here Sabha 1-10 = 1, Festivals = 9; see GET /admin/quiz-groups).
+# Each group must belong to one of the modes (else 400 QUIZ_GROUP_MODE_MISMATCH). It appears in Satsang AND Sanatan quizzes.
+# The older "mode" / "quizGroupId" fields still work (one value each).
+curl -X POST http://localhost:3000/api/v1/admin/questions -H "Authorization: Bearer <adminToken>" -H "Content-Type: application/json" -d '{
+  "modes":["satsang","sanatan"],"quizGroupIds":[1,9],"type":"true_false","difficulty":"easy","useIn":"both",
+  "textEn":"Diwali is the festival of lights.","textGu":"દિવાળી પ્રકાશનો તહેવાર છે.","ageGroups":["Vadil"],
+  "options":[{"textEn":"True","textGu":"સાચું","isCorrect":true},{"textEn":"False","textGu":"ખોટું"}]}'
+
 # arrange in order: items written in the correct order (or give each a correctPosition)
 curl -X POST http://localhost:3000/api/v1/admin/questions -H "Authorization: Bearer <adminToken>" -H "Content-Type: application/json" -d '{
   "mode":"sanatan","type":"arrange_order","difficulty":"medium","textEn":"Arrange the four Yugas.","textGu":"ચાર યુગને ગોઠવો.","ageGroups":["Vadil"],
@@ -106,23 +114,25 @@ curl http://localhost:3000/api/v1/admin/questions/counts?useIn=quizzes -H "Autho
 
 ## Admin: template, import, export
 
-The import accepts the client's **`Satsang-Spark-Question-Template.xlsx`** exactly (tab *Questions*; a copy is in `docs/question-template/`), or the same columns as CSV (Google Sheets *File → Download → .csv*). Its columns are:
+The import reads **two layouts**. It tells them apart by the header **names**: case, spaces and dots do not matter, and column letters are never used.
 
-- **Q No.**, **Status**, **Written by**, **Mode**, **Quiz group / Topic**
-- the **9 age-group columns**, with `Y` under each group the question suits
-- **Difficulty**
-- **Question type**: `Multiple Choice` | `Multi-Select` | `True / False` | `Arrange in Order`
-- **Use in**
-- **Question (English / Gujarati)**
-- **Option 1–6 (English / Gujarati)**
-- **Correct answer**: `2` | `1,3` | `1` or `2` | `IN ORDER`
-- **Image file name**, **Explanation (English / Gujarati)**, **Notes**, **Check**
+- **New layout (client template, Dec 2026):** `docs/question-template/Satsang-Spark-Question-Template.xlsx`, also downloaded by the Admin Panel. The exact headers and the accepted values are in **`docs/question-template/README.md`**.
+- **Old layout:** `Satsang-Spark-Question-Template-old-layout.xlsx`, with one `Y` column per age group, one mode and one group. It still imports exactly as before, and an unknown group name there still creates a new group.
+
+Either layout can be an .xlsx file or a CSV file (Google Sheets *File → Download → .csv*). In an .xlsx, the importer uses the tab named *Questions*, or else the first tab whose header matches.
 
 How rows are handled:
-- Only rows whose Status is **"Reviewed - ready to import"** are imported. EXAMPLE rows and other statuses are skipped and listed.
-- A quiz group or topic name that does not exist yet becomes a new group when you confirm (shown as a warning).
-- A row whose question is already in the bank (same mode and English or Gujarati text) is skipped.
-- The same question twice in the sheet is an error.
+- Only rows whose STATUS is **"Reviewed - Ready to Import"** are imported. Any case works, and "-" or "–" both work. EXAMPLE rows and other statuses are skipped and listed.
+- **New layout:** MODE, QUIZ GROUP / TOPIC and AGE GROUPS take several values separated by commas, so one question can be in **both modes**. Each quiz group must already exist and belong to one of the chosen modes.
+- **New layout:** each row is checked for:
+  - a missing English or Gujarati question;
+  - an option filled in only one language (the English and Gujarati options must match in pairs);
+  - a gap in the options;
+  - an answer that points to a blank option, or is written in the wrong format;
+  - an unknown dropdown value or group name.
+- **True / False** (new layout): the options may stay blank, and True / સાચું and False / ખોટું are added. The answer is 1 or 2.
+- **Arrange in Order:** write the items in the correct order and put IN ORDER as the answer. The app always gets them shuffled (never in the correct order), and the option ids do not reveal the order either.
+- A question already in the bank is skipped. That means the same English or Gujarati text in a mode the two share, so the same sheet can be uploaded again. The same question twice in one sheet is an error.
 - Rows with errors are never imported. Everything imported arrives as a **draft**.
 - The preview is kept for 1 hour, and only the admin who uploaded it can confirm it.
 
@@ -135,14 +145,15 @@ curl -X POST http://localhost:3000/api/v1/admin/questions/import/preview -H "Aut
 # 2) confirm: the ready rows become drafts
 curl -X POST http://localhost:3000/api/v1/admin/questions/import/<importId>/confirm -H "Authorization: Bearer <adminToken>"
 
-# export: the same filters as the list, the template columns, UTF-8 BOM (opens in Excel with Gujarati intact)
+# export: the same filters as the list, the NEW layout, UTF-8 BOM (opens in Excel with Gujarati intact)
 curl -o questions.csv "http://localhost:3000/api/v1/admin/questions/export.csv?mode=satsang" -H "Authorization: Bearer <adminToken>"
 ```
 
 What the export contains:
-- **Status** is "Reviewed - ready to import" (or "Archived"), so the file can be imported again.
+- Columns A … AA of the new template, then **ENG. EXPLANATION** and **GUJ. EXPLANATION**. These two are not in the client template, so explanations are not lost, and the import reads them back.
+- STATUS is "Reviewed - Ready to Import" (or "Archived"), so the file can be imported again. A draft missing a language comes back as a row error.
 - The items of an arrange question are written in the correct order.
-- **Check** says `OK` or names what still stops publishing.
+- CHECK says `OK` or names what still stops publishing.
 
 ## App (no login needed; Explore mode too)
 
