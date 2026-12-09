@@ -47,6 +47,19 @@ test('the age gate comes before the email check (an existing email is not reveal
   assert.equal(kid.body.error.code, 'PARENT_ACCOUNT_REQUIRED');
 });
 
+test('test helper dobYearsAgo: exactly that age on the New York game day, on any date', () => {
+  const { ageOn } = require('../src/utils/ageGroup');
+  const { etDate } = require('../src/utils/time');
+  assert.equal(ageOn(h.dobYearsAgo(13)), 13);
+  assert.equal(ageOn(h.dobYearsAgo(30)), 30);
+  assert.equal(h.dobYearsAgo(30, 0, etDate()), h.dobYearsAgo(30));
+  for (const today of ['2026-12-08', '2026-01-01', '2026-12-31', '2028-02-29', '2027-03-01']) {
+    for (const years of [8, 13, 30]) assert.equal(ageOn(h.dobYearsAgo(years, 0, today), today), years, `${years} on ${today}`);
+    assert.equal(ageOn(h.dobYearsAgo(13, -1, today), today), 12, `13 tomorrow on ${today}`);   // birthday tomorrow
+  }
+  assert.equal(h.dobYearsAgo(13, 0, '2028-02-29'), '2015-02-28');
+});
+
 test('exactly the consent age may hold an independent account', async () => {
   const teen = await register('teen@example.org', h.dobYearsAgo(config.parentalConsentAge));
   assert.equal(teen.status, 201);

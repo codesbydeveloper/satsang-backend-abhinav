@@ -5,6 +5,7 @@ const { createApp } = require('../src/app');
 const { query, pool } = require('../src/db');
 const { outbox } = require('../src/utils/mailer');
 const { flushLoginAlerts } = require('../src/utils/adminSessions');
+const { etDate } = require('../src/utils/time');
 
 const app = createApp();
 const api = () => request(app);
@@ -43,8 +44,16 @@ const lastCode = (to) => {
   return m && m.text.match(/CODE:\n(\d{6})\n/)[1];
 };
 
-const dobYearsAgo = (years, extraDays = 0) => {
-  const d = new Date(); d.setUTCFullYear(d.getUTCFullYear() - years); d.setUTCDate(d.getUTCDate() - extraDays);
+/**
+ * A DOB exactly `years` old today (minus `extraDays`), counted from today in America/New_York: the day ageOn() uses.
+ * (Built from the UTC date it was a day ahead every evening in New York, so "30 years ago" came out as 29.)
+ * 29 February in a non-leap year becomes 28 February (not 1 March), so the age is still `years` on a 29 February.
+ */
+const dobYearsAgo = (years, extraDays = 0, today = etDate()) => {
+  const [y, m, day] = today.split('-').map(Number);
+  const lastOfMonth = new Date(Date.UTC(y - years, m, 0)).getUTCDate();
+  const d = new Date(Date.UTC(y - years, m - 1, Math.min(day, lastOfMonth)));
+  d.setUTCDate(d.getUTCDate() - extraDays);
   return d.toISOString().slice(0, 10);
 };
 

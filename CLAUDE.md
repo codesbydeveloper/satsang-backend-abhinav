@@ -5,14 +5,14 @@
 **The three repos:** `satsang-spark-backend` (Node.js/Express + MySQL), `satsang-spark-admin` (React Admin Panel), `satsang-spark-app` (Unity 6, Android + iOS). They are built together; the backend's `/api-docs` is the contract between them.
 
 ## How to work (applies to every task)
-0. Always work in this folder. Use branches, never git worktrees or separate folders.
-1. Work on a branch named `m<N>/<short-topic>` (for example `m1/auth`) and open a pull request. Never push to `main` directly. Abhinav reviews and merges.
-2. Build only what the milestone in the contract lists. New ideas are **new scope** (chargeable, needs written approval from Loyadham first) — note them in the PR instead of building them.
-3. Every feature needs automated tests where the stack allows, and the tests must pass before the PR is opened. State what was and was not verified.
+0. Always work in this folder. Never use git worktrees or separate folders.
+1. Work directly on main. Do not create branches. Claude Code commits; the developer pushes.
+2. Build only what the milestone in the contract lists. New ideas are **new scope** (chargeable, needs written approval from Loyadham first) — note them in the commit message and the summary to the developer instead of building them.
+3. Every feature needs automated tests where the stack allows, and the tests must pass before committing. State what was and was not verified.
 4. Keep `/api-docs` (backend `src/openapi.js`) in step with every endpoint change; the Admin Panel and the app read it.
 5. Never commit secrets, `.env` files, keystores or Apple/Google credentials.
-6. Update `MILESTONES.md` checkboxes in the same PR.
-7. If the contract is ambiguous, list the question in the PR description rather than guessing silently.
+6. Update `MILESTONES.md` checkboxes in the same commit.
+7. If the contract is ambiguous, list the question in the commit message and the summary to the developer rather than guessing silently.
 
 ## Contract rules that shape the code
 - **Two public modes only:** Sanatan (Hinduism) and Satsang (Loyadham + Swaminarayan). No access codes or per-mode revocation. Languages: English and Gujarati (Gujarati needs a HarfBuzz shaping plugin + a Gujarati OpenType font in Unity).
