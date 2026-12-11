@@ -29,7 +29,8 @@ Expected, among the other fields: `"currentStreak": 29`, `"nextMilestone": { "da
 curl -X POST 'http://localhost:3000/api/v1/profiles/PROFILE_ID/streak/check-in' -H 'Authorization: Bearer TOKEN'
 ```
 Expected: `"currentStreak": 30`, `"milestoneAwarded": { "day": 30, "sparks": 25 }`, `"nextMilestone": { "day": 100, "sparks": 50, "daysLeft": 70 }`.
-Send it again: `"milestoneAwarded": null`, nothing is paid. The app celebrates only when it is not null.
+`"milestoneCelebrationPending": { "day": 30, "sparks": 25, "awardedAt": "..." }` is there too, until the app confirms it (step 5).
+Send it again: `"milestoneAwarded": null`, nothing is paid, but the celebration is still pending.
 
 Ledger (a `streak_milestone` row of 25, reference `streak:milestone:30`):
 ```bash
@@ -42,18 +43,22 @@ curl -X POST 'http://localhost:3000/api/v1/profiles/PROFILE_ID/streak/claim' -H 
 ```
 Returns the same milestone fields. The streak stays 30. Use a new `transactionId` for every new claim.
 
-## 5. Paid by a heartbeat: pending celebration
-With another new profile on day 29 (step 1), send a heartbeat instead of the check-in:
-```bash
-curl -X POST 'http://localhost:3000/api/v1/profiles/activity' -H 'Authorization: Bearer TOKEN' -H 'Content-Type: application/json' -d '{ "seconds": 60 }'
-```
-The Sparks are paid. The streak (step 2) and the check-in (step 3) now show
-`"milestoneCelebrationPending": { "day": 30, "sparks": 25, "awardedAt": "..." }` until the app has shown it:
+## 5. Pending celebration and "seen"
+Every paid milestone (check-in, claim or heartbeat) stays in `milestoneCelebrationPending` until the app confirms it, so
+a lost response never loses the celebration. The app shows the pending milestone once, then calls:
 ```bash
 curl -X POST 'http://localhost:3000/api/v1/profiles/PROFILE_ID/streak/milestones/30/seen' -H 'Authorization: Bearer TOKEN'
 ```
-Safe to repeat. A day the profile never reached → 404 `MILESTONE_NOT_REACHED`. A milestone returned as
-`milestoneAwarded` is never pending, so it needs no "seen".
+Expected: `"milestoneCelebrationPending": null` (or the next pending milestone). Safe to repeat. A day the profile never
+reached → 404 `MILESTONE_NOT_REACHED`. `milestoneAwarded` and `milestoneCelebrationPending` can name the same day in one
+response: celebrate it once.
+
+To test a heartbeat: with another new profile on day 29 (step 1), send a heartbeat instead of the check-in:
+```bash
+curl -X POST 'http://localhost:3000/api/v1/profiles/activity' -H 'Authorization: Bearer TOKEN' -H 'Content-Type: application/json' -d '{ "seconds": 60 }'
+```
+The Sparks are paid. The heartbeat's response says nothing about it; the streak (step 2) and the check-in (step 3) show it
+as pending until "seen".
 
 ## 6. Admin (Full Admin; a Content Editor gets 403)
 ```bash

@@ -7,6 +7,7 @@ const h = require('./helpers');
 const { api, bearer } = h;
 const config = require('../src/config');
 const streak = require('../src/services/streak');
+const milestones = require('../src/services/streakMilestones');
 const sparks = require('../src/services/sparks');
 const { setTestStreak } = require('../src/utils/devStreak');
 
@@ -38,14 +39,17 @@ test('day 30 by check-in: 25 Sparks at once, milestoneAwarded only in that respo
   assert.equal(r.body.milestonesReached.length, 1);
   assert.deepEqual([r.body.milestonesReached[0].day, r.body.milestonesReached[0].sparks], [30, 25]);
   assert.match(r.body.milestonesReached[0].awardedAt, /^\d{4}-\d\d-\d\dT.*Z$/);
-  assert.equal(r.body.milestoneCelebrationPending, null, 'this response already told the app');
+  assert.deepEqual(r.body.milestoneCelebrationPending, r.body.milestonesReached[0], 'pending until seen: this response may get lost');
   assert.equal(await balance(a.profileId), before + 25);
   assert.deepEqual((await paid(a.profileId)).map((x) => ({ ...x })), [P30]);
 
   const again = (await api().post(`${a.url}/check-in`).set(a.auth)).body;
   assert.deepEqual([again.counted, again.milestoneAwarded], [false, null]);
   const g = (await api().get(a.url).set(a.auth)).body;
-  assert.deepEqual([g.nextMilestone.day, g.milestonesReached.length, g.milestoneCelebrationPending], [100, 1, null]);
+  assert.deepEqual([g.nextMilestone.day, g.milestonesReached.length, again.milestoneCelebrationPending.day, g.milestoneCelebrationPending.day], [100, 1, 30, 30]);
+  const seen = await api().post(`${a.url}/milestones/30/seen`).set(a.auth);
+  assert.deepEqual([seen.status, seen.body.milestoneCelebrationPending], [200, null]);
+  assert.equal((await api().get(a.url).set(a.auth)).body.milestoneCelebrationPending, null);
   assert.equal(await balance(a.profileId), before + 25);
 });
 
@@ -63,6 +67,7 @@ test('a break and a rebuild never pay the same day again; another profile is pai
   const a = await adult();
   await setTestStreak(a.profileId, 29);
   assert.equal((await streak.checkIn(a.profileId)).milestoneAwarded.day, 30);
+  await milestones.markSeen(a.profileId, 30);
   await setTestStreak(a.profileId, 30, '2026-01-05');   // long broken
   const b = await streak.checkIn(a.profileId);
   assert.deepEqual([b.currentStreak, b.milestonesReached.length, b.nextMilestone.day, b.nextMilestone.daysLeft], [1, 1, 100, 99], '30 was already paid');
@@ -76,12 +81,11 @@ test('a break and a rebuild never pay the same day again; another profile is pai
   assert.equal((await streak.checkIn(other.profileId)).milestoneAwarded.day, 30);
 });
 
-test('concurrent check-ins, heartbeats and claims pay once', async () => {
+test('concurrent check-ins and claims pay once', async () => {
   const a = await adult();
   await setTestStreak(a.profileId, 29);
   const rs = await Promise.all([
-    ...Array.from({ length: 6 }, () => streak.checkIn(a.profileId)),
-    ...Array.from({ length: 3 }, () => streak.countHeartbeat(a.profileId)),
+    ...Array.from({ length: 9 }, () => streak.checkIn(a.profileId)),   // what the heartbeats call too
     streak.claim(a.profileId, 'race-claim'),
   ]);
   assert.equal(rs.filter((r) => r.milestoneAwarded).length, 1);
@@ -95,11 +99,13 @@ test('a claim that counts day 30 pays the milestone too and does not reset the s
   const before = await balance(a.profileId);
   const r = await api().post(`${a.url}/claim`).set(a.auth).send({ transactionId: 'claim-30' });
   assert.equal(r.status, 201);
-  assert.deepEqual([r.body.claimed, r.body.currentStreak, r.body.unclaimed, r.body.milestoneAwarded, r.body.nextMilestone.day, r.body.milestonesReached.length, r.body.milestoneCelebrationPending],
-    [50, 30, 0, { day: 30, sparks: 25 }, 100, 1, null]);
+  assert.deepEqual([r.body.claimed, r.body.currentStreak, r.body.unclaimed, r.body.milestoneAwarded, r.body.nextMilestone.day, r.body.milestonesReached.length, r.body.milestoneCelebrationPending.day],
+    [50, 30, 0, { day: 30, sparks: 25 }, 100, 1, 30]);
   assert.equal(r.body.balance.balance, before + 75);
   const dup = await api().post(`${a.url}/claim`).set(a.auth).send({ transactionId: 'claim-30' });
-  assert.deepEqual([dup.status, dup.body.duplicate, dup.body.milestoneAwarded, dup.body.currentStreak], [200, true, null, 30]);
+  assert.deepEqual([dup.status, dup.body.duplicate, dup.body.milestoneAwarded, dup.body.currentStreak, dup.body.milestoneCelebrationPending.day], [200, true, null, 30, 30],
+    'a retry after a lost response still has the celebration');
+  assert.equal((await api().post(`${a.url}/milestones/30/seen`).set(a.auth)).body.milestoneCelebrationPending, null);
   assert.equal(await balance(a.profileId), before + 75);
 });
 
@@ -129,6 +135,20 @@ test('paid by either heartbeat: the celebration is pending until the app says se
   const c = await adult('c@example.org', 'chetan_c');
   const first = (await h.query("SELECT id FROM profiles WHERE username = 'player_1'"))[0].id;
   assert.equal((await api().post(`/api/v1/profiles/${first}/streak/milestones/30/seen`).set(c.auth)).status, 404, "another account's profile");
+});
+
+test('several pending celebrations: lowest day first, each until its own seen; a 0-Spark milestone too', async () => {
+  await milestones.setMilestones([{ day: 5, sparks: 0, active: true }, { day: 30, sparks: 25, active: true }], null);
+  const a = await adult();
+  await setTestStreak(a.profileId, 4);
+  assert.deepEqual((await streak.checkIn(a.profileId)).milestoneAwarded, { day: 5, sparks: 0 });
+  await setTestStreak(a.profileId, 29);
+  const r = await streak.checkIn(a.profileId);
+  assert.deepEqual([r.milestoneAwarded.day, r.milestoneCelebrationPending.day], [30, 5]);
+  await milestones.markSeen(a.profileId, 5);
+  assert.equal((await streak.getStreak(a.profileId)).milestoneCelebrationPending.day, 30);
+  await milestones.markSeen(a.profileId, 30);
+  assert.equal((await streak.getStreak(a.profileId)).milestoneCelebrationPending, null);
 });
 
 test('admin: list, replace, validation, Full Admin only, audited', async () => {

@@ -108,10 +108,10 @@ module.exports = {
         amounts: { type: 'array', items: int(), description: 'Sparks for streak day 1, 2, …; days after the last use the last amount' },
         nextMilestone: { ...obj({ day: int({ example: 30 }), sparks: int({ example: 25 }), daysLeft: int({ example: 27, description: 'day − currentStreak' }) }), nullable: true, description: 'The next active milestone day this profile was never paid; null when none is left' },
         milestonesReached: { type: 'array', items: ref('StreakMilestoneReached'), description: 'Every milestone this profile was ever paid (kept when the streak breaks)' },
-        milestoneCelebrationPending: { ...obj({ day: int(), sparks: int(), awardedAt: str({ format: 'date-time' }) }), nullable: true, description: 'A milestone a heartbeat paid and the app has not celebrated yet (lowest day first): show it once, then POST /profiles/{id}/streak/milestones/{day}/seen. null otherwise.' },
+        milestoneCelebrationPending: { ...obj({ day: int(), sparks: int(), awardedAt: str({ format: 'date-time' }) }), nullable: true, description: 'A paid milestone (by a check-in, claim or heartbeat) the app has not confirmed as celebrated yet (lowest day first): show it once, then POST /profiles/{id}/streak/milestones/{day}/seen. null otherwise.' },
       }),
       StreakMilestoneReached: obj({ day: int({ example: 30 }), sparks: int({ example: 25 }), awardedAt: str({ format: 'date-time' }) }),
-      StreakMilestoneAwarded: { ...obj({ day: int({ example: 30 }), sparks: int({ example: 25 }) }), nullable: true, description: 'The milestone THIS call reached and paid (already in the balance, ledger type streak_milestone): show the celebration. null otherwise.' },
+      StreakMilestoneAwarded: { ...obj({ day: int({ example: 30 }), sparks: int({ example: 25 }) }), nullable: true, description: 'The milestone THIS call reached and paid (already in the balance, ledger type streak_milestone). The same milestone is in milestoneCelebrationPending until the app confirms it: celebrate once, then call …/seen. null otherwise.' },
       StreakMilestones: obj({ milestones: { type: 'array', items: obj({ day: int(), sparks: int(), active: bool(), updatedBy: int({ nullable: true }), updatedAt: str({ format: 'date-time', nullable: true }) }) }, note: str() }),
       News: obj({
         id: int(), title: obj({ en: str(), gu: str({ nullable: true }) }), body: obj({ en: str(), gu: str({ nullable: true }) }),
@@ -494,7 +494,7 @@ module.exports = {
       security: user, parameters: [idParam], requestBody: body(obj({ transactionId: str({ maxLength: 64, description: 'Unique id from the app (UUID); a retry with the same id is processed once' }) }, ['transactionId'])),
       responses: { 201: ok('Claimed', { allOf: [obj({ duplicate: bool(), claimed: int(), transactionId: str(), balance: ref('SparksBalance'), milestoneAwarded: ref('StreakMilestoneAwarded') }), ref('StreakView')] }), 200: ok('Already claimed with this transactionId'), ...errors(400, 401, 403, 404, 409) } }) },
     '/profiles/{id}/streak/milestones/{day}/seen': { post: op('Home', 'The app showed the celebration of a streak milestone (clears milestoneCelebrationPending)', {
-      description: 'For milestones a heartbeat paid; one returned as milestoneAwarded needs no call. Safe to repeat. A day this profile never reached → 404 MILESTONE_NOT_REACHED. Only the playing profile (403 PROFILE_NOT_ACTIVE).',
+      description: 'For every paid milestone, however it was paid (check-in, claim, heartbeat): call it after showing the celebration. Safe to repeat. A day this profile never reached → 404 MILESTONE_NOT_REACHED. Only the playing profile (403 PROFILE_NOT_ACTIVE).',
       security: user, parameters: [idParam, { name: 'day', in: 'path', required: true, schema: int({ minimum: 2, maximum: 3650 }) }],
       responses: { 200: ok('Streak', ref('StreakView')), ...errors(400, 401, 403, 404) } }) },
     // ---- Dress Up (Milestone 2, chunk 2.5A, contract 6.1) ----

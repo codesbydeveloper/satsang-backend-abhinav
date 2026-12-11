@@ -9,6 +9,8 @@ const sparks = require('./sparks');
  *   milestone added or moved below a streak that already passed it is not paid retroactively.
  * - Once per profile ever: the unique key of profile_streak_milestones decides, not the ledger's transaction id
  *   (that one is random, so no id sent by a client can ever collide with it).
+ * - Every paid milestone (check-in, claim or heartbeat) stays in milestoneCelebrationPending until the app says it was
+ *   shown (markSeen sets seen_at), so a lost response never loses the celebration.
  */
 
 const MIN_DAY = 2;
@@ -49,16 +51,15 @@ async function setMilestones(list, adminId) {
 
 /**
  * A day was just counted and the streak is now `streak`: pay its milestone, if there is one this profile never got.
- * Runs inside `c` with the profile locked. `delivered`: the response tells the app now (check-in, claim), so no
- * pending celebration is left. Returns { day, sparks } or null.
+ * Runs inside `c` with the profile locked. Returns { day, sparks } or null.
  */
-async function award(c, profileId, streak, { delivered }) {
+async function award(c, profileId, streak) {
   const m = (await c.query('SELECT day, sparks FROM streak_milestones WHERE day = ? AND is_active = 1', [streak]))[0];
   if (!m) return null;
   const amount = Number(m.sparks);
   const r = await c.query(
-    `INSERT IGNORE INTO profile_streak_milestones (profile_id, milestone_day, sparks, awarded_at, seen_at)
-     VALUES (?,?,?,UTC_TIMESTAMP(),${delivered ? 'UTC_TIMESTAMP()' : 'NULL'})`, [profileId, streak, amount]);
+    'INSERT IGNORE INTO profile_streak_milestones (profile_id, milestone_day, sparks, awarded_at) VALUES (?,?,?,UTC_TIMESTAMP())',
+    [profileId, streak, amount]);
   if (!r.affectedRows) return null;   // paid before
   if (amount > 0) await sparks.credit({ profileId, amount, type: 'streak_milestone', reference: `streak:milestone:${streak}` }, c);
   return { day: streak, sparks: amount };

@@ -99,10 +99,9 @@ async function fullView(c, profileId, now, amounts) {
 
 /**
  * Counts today (once per game day) inside `c` (profile already locked) and pays a milestone the streak reaches.
- * `delivered`: the caller's response shows milestoneAwarded to the app (false = heartbeat: celebration stays pending).
  * Returns { counted, added, lost, milestoneAwarded }.
  */
-async function countToday(c, profileId, now, amounts, { delivered = true } = {}) {
+async function countToday(c, profileId, now, amounts) {
   const today = etDate(now);
   const row = await loadRow(c, profileId);
   if (row && row.last_active_day === today) return { counted: false, added: 0, lost: 0, milestoneAwarded: null };
@@ -117,7 +116,7 @@ async function countToday(c, profileId, now, amounts, { delivered = true } = {})
      ON DUPLICATE KEY UPDATE current_streak = VALUES(current_streak), best_streak = GREATEST(best_streak, VALUES(best_streak)),
        last_active_day = VALUES(last_active_day), unclaimed = VALUES(unclaimed), lost_unclaimed = VALUES(lost_unclaimed), updated_at = VALUES(updated_at)`,
     [profileId, streak, streak, today, unclaimed, continues ? Number(row.lost_unclaimed || 0) : lost]);
-  const milestoneAwarded = await milestones.award(c, profileId, streak, { delivered });
+  const milestoneAwarded = await milestones.award(c, profileId, streak);
   return { counted: true, added, lost, milestoneAwarded };
 }
 
@@ -130,18 +129,6 @@ async function checkIn(profileId, now = new Date(), c = null) {
     return { ...r, ...(await fullView(cc, profileId, now, amounts)) };
   };
   return c ? go(c) : tx(go);
-}
-
-/**
- * An activity heartbeat counts today like a check-in, but its response says nothing about the streak: a milestone
- * reached here is paid now and shown later (milestoneCelebrationPending).
- */
-async function countHeartbeat(profileId, now = new Date()) {
-  return tx(async (c) => {
-    await lockProfile(c, profileId);
-    const { amounts } = await getAmounts(c);
-    return countToday(c, profileId, now, amounts, { delivered: false });
-  });
 }
 
 /**
@@ -171,4 +158,4 @@ async function claim(profileId, transactionId, now = new Date()) {
   });
 }
 
-module.exports = { MAX_DAYS, MAX_DAY_SPARKS, DEFAULT_AMOUNTS, dayBefore, getAmounts, setAmounts, getStreak, checkIn, countHeartbeat, claim };
+module.exports = { MAX_DAYS, MAX_DAY_SPARKS, DEFAULT_AMOUNTS, dayBefore, getAmounts, setAmounts, getStreak, checkIn, claim };
