@@ -67,13 +67,18 @@ async function award(c, profileId, streak) {
 
 /** The milestone fields of the streak responses. `current` = the streak the app shows (0 when broken). */
 async function view(c, profileId, current) {
-  const config = await c.query('SELECT day, sparks FROM streak_milestones WHERE is_active = 1 AND day > ? ORDER BY day', [current]);
+  const config = await c.query('SELECT day, sparks FROM streak_milestones WHERE is_active = 1 ORDER BY day');
   const paid = await c.query('SELECT * FROM profile_streak_milestones WHERE profile_id = ? ORDER BY milestone_day', [profileId]);
-  const paidDays = new Set(paid.map((p) => Number(p.milestone_day)));
-  const next = config.find((m) => !paidDays.has(Number(m.day)));
+  const paidByDay = new Map(paid.map((p) => [Number(p.milestone_day), p]));
+  const next = config.find((m) => Number(m.day) > current && !paidByDay.has(Number(m.day)));
   const reached = (p) => ({ day: Number(p.milestone_day), sparks: Number(p.sparks), awardedAt: p.awarded_at });
   const pending = paid.find((p) => !p.seen_at);   // the lowest day first; the next one follows after "seen"
   return {
+    // every active milestone; a reached one shows what this profile was paid, even if an admin changed the Sparks later
+    milestones: config.map((m) => {
+      const p = paidByDay.get(Number(m.day));
+      return { day: Number(m.day), sparks: Number((p || m).sparks), reached: !!p, awardedAt: p ? p.awarded_at : null };
+    }),
     nextMilestone: next ? { day: Number(next.day), sparks: Number(next.sparks), daysLeft: Number(next.day) - current } : null,
     milestonesReached: paid.map(reached),
     milestoneCelebrationPending: pending ? reached(pending) : null,

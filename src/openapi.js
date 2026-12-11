@@ -106,6 +106,10 @@ module.exports = {
         lostUnclaimed: int({ description: 'Bonus the last break took away (or is taking away)' }),
         gameDay: str({ format: 'date' }), gameTimeZone: str({ example: 'America/New_York' }),
         amounts: { type: 'array', items: int(), description: 'Sparks for streak day 1, 2, …; days after the last use the last amount' },
+        milestones: { type: 'array', description: 'Every ACTIVE milestone, sorted by day', items: obj({
+          day: int({ example: 30 }), sparks: int({ example: 25, description: 'Reached: what this profile was paid. Otherwise: what it pays now.' }),
+          reached: { type: 'boolean', description: 'Paid to this profile (kept when the streak breaks)' }, awardedAt: str({ format: 'date-time', nullable: true, description: 'null until reached' }),
+        }) },
         nextMilestone: { ...obj({ day: int({ example: 30 }), sparks: int({ example: 25 }), daysLeft: int({ example: 27, description: 'day − currentStreak' }) }), nullable: true, description: 'The next active milestone day this profile was never paid; null when none is left' },
         milestonesReached: { type: 'array', items: ref('StreakMilestoneReached'), description: 'Every milestone this profile was ever paid (kept when the streak breaks)' },
         milestoneCelebrationPending: { ...obj({ day: int(), sparks: int(), awardedAt: str({ format: 'date-time' }) }), nullable: true, description: 'A paid milestone (by a check-in, claim or heartbeat) the app has not confirmed as celebrated yet (lowest day first): show it once, then POST /profiles/{id}/streak/milestones/{day}/seen. null otherwise.' },

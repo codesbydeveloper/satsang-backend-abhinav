@@ -22,7 +22,18 @@ A profile that already got day 30 is not paid again: use a new profile, or 99 fo
 curl -X GET 'http://localhost:3000/api/v1/profiles/PROFILE_ID/streak' -H 'Authorization: Bearer TOKEN'
 ```
 Expected, among the other fields: `"currentStreak": 29`, `"nextMilestone": { "day": 30, "sparks": 25, "daysLeft": 1 }`,
-`"milestonesReached": []`, `"milestoneCelebrationPending": null`.
+`"milestonesReached": []`, `"milestoneCelebrationPending": null`, and every active milestone sorted by day:
+```json
+{ "milestones": [
+  { "day": 30, "sparks": 25, "reached": false, "awardedAt": null },
+  { "day": 100, "sparks": 50, "reached": false, "awardedAt": null },
+  { "day": 365, "sparks": 150, "reached": false, "awardedAt": null } ] }
+```
+- Check-in, claim and "seen" return `milestones` too.
+- `reached` = paid to this profile; it stays true after the streak breaks. A day the streak passed before the milestone
+  existed stays false.
+- `sparks` of a reached milestone is what the profile was paid, even if an admin changed the amount later.
+- Milestones an admin switched off or removed are not listed; paid ones stay in `milestonesReached`.
 
 ## 3. Check in: day 30
 ```bash

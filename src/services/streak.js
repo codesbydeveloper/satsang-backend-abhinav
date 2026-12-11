@@ -91,7 +91,7 @@ async function getStreak(profileId, now = new Date()) {
   return fullView({ query }, profileId, now, amounts);
 }
 
-/** The streak view + nextMilestone, milestonesReached, milestoneCelebrationPending. */
+/** The streak view + milestones, nextMilestone, milestonesReached, milestoneCelebrationPending. */
 async function fullView(c, profileId, now, amounts) {
   const v = view(await loadRow(c, profileId), etDate(now), amounts);
   return { ...v, ...(await milestones.view(c, profileId, v.currentStreak)) };

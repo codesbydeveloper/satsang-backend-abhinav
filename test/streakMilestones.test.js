@@ -137,6 +137,34 @@ test('paid by either heartbeat: the celebration is pending until the app says se
   assert.equal((await api().post(`/api/v1/profiles/${first}/streak/milestones/30/seen`).set(c.auth)).status, 404, "another account's profile");
 });
 
+test('milestones: every active one sorted by day, reached with awardedAt, in streak, check-in and claim', async () => {
+  const a = await adult();
+  const open = (day, s) => ({ day, sparks: s, reached: false, awardedAt: null });
+  assert.deepEqual((await api().get(a.url).set(a.auth)).body.milestones, [open(30, 25), open(100, 50), open(365, 150)]);
+
+  await setTestStreak(a.profileId, 29);
+  const ci = (await api().post(`${a.url}/check-in`).set(a.auth)).body;
+  assert.match(ci.milestones[0].awardedAt, /^\d{4}-\d\d-\d\dT.*Z$/);
+  const done = { day: 30, sparks: 25, reached: true, awardedAt: ci.milestonesReached[0].awardedAt };
+  assert.deepEqual(ci.milestones, [done, open(100, 50), open(365, 150)]);
+  const cl = await api().post(`${a.url}/claim`).set(a.auth).send({ transactionId: 'claim-list' });
+  assert.deepEqual([cl.status, cl.body.milestones], [201, ci.milestones]);
+
+  // admin changes: the paid amount stays, inactive ones disappear, a day already passed is listed but not reached
+  await milestones.setMilestones([{ day: 365, sparks: 150, active: true }, { day: 30, sparks: 99, active: true }, { day: 100, sparks: 50, active: false }, { day: 10, sparks: 5, active: true }], null);
+  const g = (await api().get(a.url).set(a.auth)).body;
+  assert.deepEqual(g.milestones, [open(10, 5), done, open(365, 150)]);
+  assert.equal(g.nextMilestone.day, 365, 'not the passed day 10');
+  await milestones.setMilestones([{ day: 30, sparks: 25, active: false }], null);
+  const off = (await api().get(a.url).set(a.auth)).body;
+  assert.deepEqual([off.milestones, off.milestonesReached.length], [[], 1]);
+
+  await milestones.setMilestones([{ day: 30, sparks: 25, active: true }], null);
+  await setTestStreak(a.profileId, 30, '2026-01-05');   // broken: still reached
+  const b = await streak.getStreak(a.profileId);
+  assert.deepEqual([b.currentStreak, b.milestones[0].reached], [0, true]);
+});
+
 test('several pending celebrations: lowest day first, each until its own seen; a 0-Spark milestone too', async () => {
   await milestones.setMilestones([{ day: 5, sparks: 0, active: true }, { day: 30, sparks: 25, active: true }], null);
   const a = await adult();
