@@ -14,6 +14,7 @@ const { settleAccountRewards } = require('../services/accountRewards');
 const sparks = require('../services/sparks');
 const dailySpin = require('../services/dailySpin');
 const streak = require('../services/streak');
+const streakMilestones = require('../services/streakMilestones');
 const { signAccessToken } = require('../utils/tokens');
 const { etDate } = require('../utils/time');
 const { deleteChildProfile } = require('../utils/accountDeletion');
@@ -41,7 +42,7 @@ router.post('/activity', validate(z.object({ seconds: z.number().int().min(1).ma
     `INSERT INTO profile_daily_activity (profile_id, game_day, active_seconds) VALUES (?,?,?)
      ON DUPLICATE KEY UPDATE active_seconds = LEAST(active_seconds + VALUES(active_seconds), 86400)`,
     [req.profileId, etDate(), req.body.seconds]);
-  await streak.checkIn(req.profileId);   // the app is open: today counts for the Streak Bonus (once per game day)
+  await streak.countHeartbeat(req.profileId);   // the app is open: today counts for the Streak Bonus (once per game day)
   res.json({ ok: true });
 });
 
@@ -194,6 +195,14 @@ router.post('/:id/streak/claim', validate(idParam, 'params'), validate(txBody), 
   const p = await playingProfile(req);
   const r = await streak.claim(p.id, req.body.transactionId);
   res.status(r.duplicate ? 200 : 201).json({ profileId: p.id, ...r });
+});
+
+// The app showed the celebration of a milestone that a heartbeat had paid (milestoneCelebrationPending). Safe to repeat.
+const milestoneParams = idParam.extend({ day: z.coerce.number().int().min(streakMilestones.MIN_DAY).max(streakMilestones.MAX_DAY) });
+router.post('/:id/streak/milestones/:day/seen', validate(milestoneParams, 'params'), async (req, res) => {
+  const p = await playingProfile(req);
+  await streakMilestones.markSeen(p.id, req.validated.params.day);
+  res.json({ profileId: p.id, ...(await streak.getStreak(p.id)) });
 });
 
 // Delete one child profile and all its data with the Parent PIN (contract 3.4); the parent account and the other

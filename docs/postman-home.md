@@ -62,6 +62,8 @@ To test the next day by hand, move the streak back one day:
 `UPDATE profile_streaks SET last_active_day = last_active_day - INTERVAL 1 DAY WHERE profile_id = <profileId>;`
 To see a broken streak, move it back two days.
 
+Milestone bonuses (day 30, 100, 365): see `postman-streak-milestones.md`.
+
 ## 3. News & Updates (app, public)
 ```bash
 curl -s "http://localhost:3000/api/v1/news?page=1&pageSize=20"

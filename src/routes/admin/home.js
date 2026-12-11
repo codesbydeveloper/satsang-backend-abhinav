@@ -8,6 +8,7 @@ const { writeText } = require('../../utils/appSettings');
 const { donateUrl } = require('../../utils/home');
 const dailySpin = require('../../services/dailySpin');
 const streak = require('../../services/streak');
+const streakMilestones = require('../../services/streakMilestones');
 const spinWinners = require('../../services/spinWinners');
 
 // Home tab settings (Milestone 2, chunk 2.3A): Daily Spin wheel, Streak Bonus amounts, Donate URL. Full Admin only;
@@ -63,6 +64,29 @@ router.put('/streak-bonus', validate(amountsSchema), async (req, res) => {
   const { from, to } = await streak.setAmounts(req.body.amounts, req.admin.id);
   if (!same(from, to)) await audit(req, 'streak.amounts_changed', { entityType: 'streak_bonus_amounts', details: { from, to } });
   res.json({ ...(await streak.getAmounts()), note: NOTE });
+});
+
+// Streak milestones: extra Sparks once per profile ever when the streak reaches a day. PUT replaces the whole list
+// ([] = no milestones); what profiles were already paid never changes, and nothing is paid retroactively.
+const milestonesView = async () => ({
+  milestones: await streakMilestones.getMilestones(),
+  note: 'Each milestone day is paid once per profile ever, when the streak reaches it. Changes are not applied to streaks already past the day.',
+});
+router.get('/streak-milestones', async (_req, res) => {
+  res.json(await milestonesView());
+});
+const M = streakMilestones;
+const milestonesSchema = z.object({
+  milestones: z.array(z.object({
+    day: z.number().int().min(M.MIN_DAY).max(M.MAX_DAY),
+    sparks: z.number().int().min(0).max(M.MAX_SPARKS),
+    active: z.boolean().default(true),
+  })).max(M.MAX_MILESTONES).refine((l) => new Set(l.map((m) => m.day)).size === l.length, { error: 'Each day can be used only once' }),
+});
+router.put('/streak-milestones', validate(milestonesSchema), async (req, res) => {
+  const { from, to } = await streakMilestones.setMilestones(req.body.milestones, req.admin.id);
+  if (!same(from, to)) await audit(req, 'streak.milestones_changed', { entityType: 'streak_milestones', details: { from, to } });
+  res.json(await milestonesView());
 });
 
 const donateView = (d) => ({ donateUrl: d.value, isDefault: d.isDefault, defaultDonateUrl: config.donateUrl, updatedBy: d.updatedBy, updatedAt: d.updatedAt });

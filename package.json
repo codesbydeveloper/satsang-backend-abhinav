@@ -18,6 +18,7 @@
     "make:question-template": "node scripts/make-question-template.js",
     "purge:retained-emails": "node scripts/purge-retained-emails.js",
     "preview:emails": "node scripts/preview-emails.js",
+    "dev:set-streak": "node scripts/dev-set-streak.js",
     "test": "node --test --test-concurrency=1 \"test/*.test.js\""
   },
   "dependencies": {

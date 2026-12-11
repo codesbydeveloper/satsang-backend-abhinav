@@ -21,7 +21,7 @@ const { AGE_GROUPS, AGE_GROUP_KEYS } = require('../utils/ageGroup');
  */
 
 const TYPES = ['signup_bonus', 'student_verified', 'student_interest', 'referral', 'explore_import', 'daily_spin', 'streak',
-  'quiz', 'game', 'puzzle', 'learn', 'purchase', 'admin_adjust'];
+  'streak_milestone', 'quiz', 'game', 'puzzle', 'learn', 'purchase', 'admin_adjust'];
 const SPEND_TYPES = ['purchase'];
 const EARN_TYPES = TYPES.filter((t) => !SPEND_TYPES.includes(t) && t !== 'admin_adjust');
 const MAX_AMOUNT = 1000000;

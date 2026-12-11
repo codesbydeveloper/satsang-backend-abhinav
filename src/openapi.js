@@ -106,7 +106,13 @@ module.exports = {
         lostUnclaimed: int({ description: 'Bonus the last break took away (or is taking away)' }),
         gameDay: str({ format: 'date' }), gameTimeZone: str({ example: 'America/New_York' }),
         amounts: { type: 'array', items: int(), description: 'Sparks for streak day 1, 2, …; days after the last use the last amount' },
+        nextMilestone: { ...obj({ day: int({ example: 30 }), sparks: int({ example: 25 }), daysLeft: int({ example: 27, description: 'day − currentStreak' }) }), nullable: true, description: 'The next active milestone day this profile was never paid; null when none is left' },
+        milestonesReached: { type: 'array', items: ref('StreakMilestoneReached'), description: 'Every milestone this profile was ever paid (kept when the streak breaks)' },
+        milestoneCelebrationPending: { ...obj({ day: int(), sparks: int(), awardedAt: str({ format: 'date-time' }) }), nullable: true, description: 'A milestone a heartbeat paid and the app has not celebrated yet (lowest day first): show it once, then POST /profiles/{id}/streak/milestones/{day}/seen. null otherwise.' },
       }),
+      StreakMilestoneReached: obj({ day: int({ example: 30 }), sparks: int({ example: 25 }), awardedAt: str({ format: 'date-time' }) }),
+      StreakMilestoneAwarded: { ...obj({ day: int({ example: 30 }), sparks: int({ example: 25 }) }), nullable: true, description: 'The milestone THIS call reached and paid (already in the balance, ledger type streak_milestone): show the celebration. null otherwise.' },
+      StreakMilestones: obj({ milestones: { type: 'array', items: obj({ day: int(), sparks: int(), active: bool(), updatedBy: int({ nullable: true }), updatedAt: str({ format: 'date-time', nullable: true }) }) }, note: str() }),
       News: obj({
         id: int(), title: obj({ en: str(), gu: str({ nullable: true }) }), body: obj({ en: str(), gu: str({ nullable: true }) }),
         imageUrl: str({ nullable: true }), publishAt: str({ format: 'date-time' }), pinned: bool(),
@@ -480,13 +486,17 @@ module.exports = {
       description: 'Read only. A streak whose last counted day is before yesterday is broken: it reads 0 / 0 and the unclaimed bonus is lost. Same access rules as GET /profiles/{id}/sparks.',
       security: user, parameters: [idParam], responses: { 200: ok('Streak', ref('StreakView')), ...errors(401, 403, 404) } }) },
     '/profiles/{id}/streak/check-in': { post: op('Home', 'The app was opened: count today (once per game day) for the Streak Bonus', {
-      description: 'Consecutive game days (America/New_York, DST-aware) add 1; a missed day restarts at 1 and loses the unclaimed bonus. Each counted day adds that day’s amount to the unclaimed bonus. The activity heartbeat (POST /profiles/activity) counts the active profile too. Only the playing profile (403 PROFILE_NOT_ACTIVE).',
+      description: 'Consecutive game days (America/New_York, DST-aware) add 1; a missed day restarts at 1 and loses the unclaimed bonus. Each counted day adds that day’s amount to the unclaimed bonus. Reaching a milestone day (30, 100, 365 by default) also credits its Sparks at once, once per profile ever. The activity heartbeat (POST /profiles/activity) counts the active profile too. Only the playing profile (403 PROFILE_NOT_ACTIVE).',
       security: user, parameters: [idParam],
-      responses: { 200: ok('Counted (or already counted today)', { allOf: [obj({ counted: bool(), added: int(), lost: int() }), ref('StreakView')] }), ...errors(401, 403, 404) } }) },
+      responses: { 200: ok('Counted (or already counted today)', { allOf: [obj({ counted: bool(), added: int(), lost: int(), milestoneAwarded: ref('StreakMilestoneAwarded') }), ref('StreakView')] }), ...errors(401, 403, 404) } }) },
     '/profiles/{id}/streak/claim': { post: op('Home', 'Claim the unclaimed Streak Bonus (ledger type streak); resets only the unclaimed amount, never the streak', {
       description: 'Counts today first. Nothing to claim → 409 NOTHING_TO_CLAIM. The same transactionId again → 200 with the first result (duplicate: true). Only the playing profile (403 PROFILE_NOT_ACTIVE).',
       security: user, parameters: [idParam], requestBody: body(obj({ transactionId: str({ maxLength: 64, description: 'Unique id from the app (UUID); a retry with the same id is processed once' }) }, ['transactionId'])),
-      responses: { 201: ok('Claimed', { allOf: [obj({ duplicate: bool(), claimed: int(), transactionId: str(), balance: ref('SparksBalance') }), ref('StreakView')] }), 200: ok('Already claimed with this transactionId'), ...errors(400, 401, 403, 404, 409) } }) },
+      responses: { 201: ok('Claimed', { allOf: [obj({ duplicate: bool(), claimed: int(), transactionId: str(), balance: ref('SparksBalance'), milestoneAwarded: ref('StreakMilestoneAwarded') }), ref('StreakView')] }), 200: ok('Already claimed with this transactionId'), ...errors(400, 401, 403, 404, 409) } }) },
+    '/profiles/{id}/streak/milestones/{day}/seen': { post: op('Home', 'The app showed the celebration of a streak milestone (clears milestoneCelebrationPending)', {
+      description: 'For milestones a heartbeat paid; one returned as milestoneAwarded needs no call. Safe to repeat. A day this profile never reached → 404 MILESTONE_NOT_REACHED. Only the playing profile (403 PROFILE_NOT_ACTIVE).',
+      security: user, parameters: [idParam, { name: 'day', in: 'path', required: true, schema: int({ minimum: 2, maximum: 3650 }) }],
+      responses: { 200: ok('Streak', ref('StreakView')), ...errors(400, 401, 403, 404) } }) },
     // ---- Dress Up (Milestone 2, chunk 2.5A, contract 6.1) ----
     '/dressup/idols': { get: op('Dress Up', 'The Dress Up catalogue: active idols → categories in layer order → active items (public)', {
       description: 'Each item image is a transparent PNG of exactly the idol canvas size, already aligned: stack the base and one item per category in layer order at (0,0) + offset. Download each file once and cache it offline by id + version. catalogVersion changes whenever anything here changes.',
@@ -766,6 +776,14 @@ module.exports = {
       put: op('Admin Home', 'Replace the amounts: day 1, 2, … (1–30 values, 0–10000; days after the last use the last) (Full Admin, audited streak.amounts_changed)', {
         security: admin, requestBody: body(obj({ amounts: { type: 'array', minItems: 1, maxItems: 30, items: int({ minimum: 0, maximum: 10000 }) } }, ['amounts'])),
         responses: { 200: ok('Saved'), ...errors(400, 401, 403) } }),
+    },
+    '/admin/home/streak-milestones': {
+      get: op('Admin Home', 'Streak milestones: extra Sparks once per profile ever when the streak reaches a day (Full Admin)', {
+        security: admin, responses: { 200: ok('Milestones', ref('StreakMilestones')), ...errors(401, 403) } }),
+      put: op('Admin Home', 'Replace the milestones (Full Admin, audited streak.milestones_changed with from → to)', {
+        description: 'The whole list; [] = none. Each day once. Never paid retroactively to streaks already past the day, and milestones already paid stay paid.',
+        security: admin, requestBody: body(obj({ milestones: { type: 'array', maxItems: 100, items: obj({ day: int({ minimum: 2, maximum: 3650 }), sparks: int({ minimum: 0, maximum: 10000 }), active: { type: 'boolean', default: true } }, ['day', 'sparks']) } }, ['milestones'])),
+        responses: { 200: ok('Saved', ref('StreakMilestones')), ...errors(400, 401, 403) } }),
     },
     '/admin/home/donate-url': {
       get: op('Admin Home', 'Donate button URL (Full Admin)', { security: admin, responses: { 200: ok('URL', obj({ donateUrl: str(), isDefault: bool(), defaultDonateUrl: str({ description: 'DONATE_URL setting' }), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })), ...errors(401, 403) } }),
