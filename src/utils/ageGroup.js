@@ -1,19 +1,23 @@
-// Age categories as defined in contract Section 3.3. The single list for the backend.
+// Age categories (contract Section 3.3 as changed by Loyadham in writing, 12 Dec 2026: 9 groups became 8). The single
+// list for the backend.
 // key   = the value stored in profiles.age_group and sent in the API (never changes: the app and old data use it).
-// label = what people read; the same as the app's en.json (age_group.*). The key "Yuvak/Yuvatis A" is labelled
-//         "Yuvaks/Yuvatis A" so both Yuvak groups read the same (client choice, 20 Nov 2026).
+// label = what people read; the same as the app's en.json (age_group.*).
+// 12 Dec 2026: Kishors/Kishoris A (13-15) and B (16-18) merged into ONE group, the new key "Kishors/Kishoris" (13-25);
+// the Yuvak groups kept their keys with new ranges (A 26-39, B 40-55) and labels ("Yuvak/Yuvati A", "Yuvak/Yuvati B").
+// Migration 037 moved the stored data; RETIRED_AGE_GROUPS lists the old keys and where they went.
 const AGE_GROUPS = [
   { key: 'Shishu',              label: 'Shishu',             min: 0,  max: 4 },
   { key: 'Bals/Balikas A',      label: 'Bals/Balikas A',     min: 5,  max: 7 },
   { key: 'Bals/Balikas B',      label: 'Bals/Balikas B',     min: 8,  max: 9 },
   { key: 'Bals/Balikas C',      label: 'Bals/Balikas C',     min: 10, max: 12 },
-  { key: 'Kishors/Kishoris A',  label: 'Kishors/Kishoris A', min: 13, max: 15 },
-  { key: 'Kishors/Kishoris B',  label: 'Kishors/Kishoris B', min: 16, max: 18 },
-  { key: 'Yuvak/Yuvatis A',     label: 'Yuvaks/Yuvatis A',   min: 19, max: 35 },
-  { key: 'Yuvaks/Yuvatis B',    label: 'Yuvaks/Yuvatis B',   min: 36, max: 55 },
+  { key: 'Kishors/Kishoris',    label: 'Kishor/Kishori',     min: 13, max: 25 },
+  { key: 'Yuvak/Yuvatis A',     label: 'Yuvak/Yuvati A',     min: 26, max: 39 },
+  { key: 'Yuvaks/Yuvatis B',    label: 'Yuvak/Yuvati B',     min: 40, max: 55 },
   { key: 'Vadil',               label: 'Vadil',              min: 56, max: 200 },
 ];
 const AGE_GROUP_KEYS = AGE_GROUPS.map((g) => g.key);
+/** Keys no longer used (12 Dec 2026) → the key that replaced them. Old audit entries still show them. */
+const RETIRED_AGE_GROUPS = { 'Kishors/Kishoris A': 'Kishors/Kishoris', 'Kishors/Kishoris B': 'Kishors/Kishoris' };
 /** Display label for a stored key (null stays null; an unknown key is shown as is). */
 const ageGroupLabel = (key) => (key == null ? null : (AGE_GROUPS.find((g) => g.key === key)?.label ?? key));
 
@@ -46,4 +50,4 @@ function isValidDob(dob, onDate = etDate()) {
   return dob <= onDate && y >= 1900;
 }
 
-module.exports = { AGE_GROUPS, AGE_GROUP_KEYS, ageGroupLabel, ageOn, ageGroupForAge, ageGroupForDob, isValidDob };
+module.exports = { AGE_GROUPS, AGE_GROUP_KEYS, RETIRED_AGE_GROUPS, ageGroupLabel, ageOn, ageGroupForAge, ageGroupForDob, isValidDob };

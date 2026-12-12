@@ -90,7 +90,7 @@ test('POST /me/profile creates the profile from the stored dob, activates it and
   assert.equal(r.body.profile.avatarId, 7);
   assert.equal(r.body.profile.mode, 'sanatan');
   assert.equal(r.body.profile.isChild, false);
-  assert.equal(r.body.profile.ageGroup, 'Yuvak/Yuvatis A');
+  assert.equal(r.body.profile.ageGroup, 'Kishors/Kishoris', '25 is Kishor/Kishori since 12 Dec 2026');
   assert.equal(r.body.profile.dob, h.dobYearsAgo(25), 'own view includes the dob, taken from registration');
 
   assert.equal((await h.query('SELECT dob FROM accounts WHERE email = ?', ['meera@example.org']))[0].dob, null, 'dob lives on the profile only');
@@ -149,7 +149,7 @@ test('a session started before the profile existed is moved into it on refresh (
   assert.equal(refreshed.body.activeProfileId, created.body.profile.id);
   const me = await api().get('/api/v1/me').set(bearer(refreshed.body.accessToken));
   assert.equal(me.body.activeProfileId, created.body.profile.id, 'the access token and the session agree');
-  assert.equal(me.body.profiles[0].ageGroup, 'Yuvak/Yuvatis A', 'GET /me carries the age group');
+  assert.equal(me.body.profiles[0].ageGroup, 'Kishors/Kishoris', 'GET /me carries the age group (25: Kishor/Kishori)');
   assert.equal(me.body.profiles[0].mode, 'satsang');
 });
 

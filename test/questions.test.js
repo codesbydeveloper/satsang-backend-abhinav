@@ -254,8 +254,8 @@ test('publish rules: English + Gujarati for the question and every option, ≥ 1
 test('a question can be tagged to several age groups; list filters (mode, age group, quiz group, difficulty, type, status, use in, search) + paging; duplicate', async () => {
   const auth = await admin();
   const gita = await groupId('sanatan', 'Bhagavad Gita');
-  const a = await published(auth, tf({ ageGroups: ['Shishu', 'Vadil', 'Kishors/Kishoris A'], quizGroupId: gita }));
-  assert.deepEqual(a.ageGroups, ['Shishu', 'Kishors/Kishoris A', 'Vadil']);   // contract order
+  const a = await published(auth, tf({ ageGroups: ['Shishu', 'Vadil', 'Kishors/Kishoris'], quizGroupId: gita }));
+  assert.deepEqual(a.ageGroups, ['Shishu', 'Kishors/Kishoris', 'Vadil']);   // contract order
   assert.equal(a.quizGroup.name.en, 'Bhagavad Gita');
   await create(auth, mc({ ageGroups: ['Shishu'], difficulty: 'hard', useIn: 'games' }));
   await create(auth, multi({ ageGroups: ['Vadil'] }));
@@ -314,7 +314,7 @@ test('counts: published questions per mode / age group / quiz group, warning whe
   const age = (k) => satsang.ageGroups.find((g) => g.key === k);
   assert.deepEqual([age('Bals/Balikas A').published, age('Bals/Balikas A').warning], [20, false]);
   assert.deepEqual([age('Shishu').published, age('Shishu').warning], [1, true]);
-  assert.equal(age('Yuvak/Yuvatis A').label, 'Yuvaks/Yuvatis A');
+  assert.equal(age('Yuvak/Yuvatis A').label, 'Yuvak/Yuvati A');
   const g = satsang.quizGroups.find((x) => x.id === sabha);
   assert.deepEqual([g.published, g.warning], [21, false]);
   assert.deepEqual(g.ageGroups.find((x) => x.key === 'Shishu'), { key: 'Shishu', published: 1, warning: true });
@@ -364,7 +364,7 @@ test('import: the template with its example rows marked "Reviewed - ready to imp
   const [first, second, third, fourth] = qs;
   assert.equal(first.text.gu, 'સ્વામિનારાયણ સંપ્રદાયની સ્થાપના કોણે કરી?');
   assert.equal(first.quizGroup.name.en, 'Sabha 1-10');
-  assert.deepEqual(first.ageGroups, ['Bals/Balikas A', 'Bals/Balikas B', 'Bals/Balikas C', 'Kishors/Kishoris A']);
+  assert.deepEqual(first.ageGroups, ['Bals/Balikas A', 'Bals/Balikas B', 'Bals/Balikas C', 'Kishors/Kishoris']);
   assert.deepEqual(first.options.map((o) => o.isCorrect), [true, false, false, false]);
   assert.equal(first.explanation.en, 'Bhagwan Swaminarayan founded the Sampraday.');
   assert.equal(first.writtenBy, 'Example');

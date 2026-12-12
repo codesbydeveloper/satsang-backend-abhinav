@@ -17,7 +17,7 @@ beforeEach(h.resetDb);
 after(() => h.pool.end());
 
 const KID = 'Bals/Balikas B';       // 8 years
-const OLDER = 'Kishors/Kishoris A'; // 14 years
+const OLDER = 'Kishors/Kishoris'; // 14 years
 const TYPES = ['multiple_choice', 'multi_select', 'true_false', 'arrange_order'];
 let seq = 0;
 

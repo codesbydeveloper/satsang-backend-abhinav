@@ -85,13 +85,15 @@ curl -s http://localhost:3000/api/v1/admin/sparks/config -H "Authorization: Bear
 curl -s -X PUT http://localhost:3000/api/v1/admin/sparks/config -H "Authorization: Bearer <adminToken>" -H "Content-Type: application/json" -d '{
   "rewards": [ { "activity": "game", "ageGroup": "Vadil", "sparks": 7 } ] }'
 ```
-Activities: `quiz`, `game`, `puzzle`, `learn`; age groups: the 9 keys listed in the GET response's `ageGroups`. Seeded
+Activities: `quiz`, `game`, `puzzle`, `learn`; age groups: the 8 keys listed in the GET response's `ageGroups` (8 since 12 Dec 2026). Seeded
 defaults (**to be confirmed by Loyadham**, `isDefault: true`):
 
 | Age groups | Quiz | Game | Puzzle | Learn |
 |---|---|---|---|---|
-| Shishu … Kishors/Kishoris B (≤ 18) | 20 | 15 | 5 | 10 |
-| Yuvaks/Yuvatis A, B, Vadil (19+) | 20 | 5 | 15 | 10 |
+| Shishu … Kishor/Kishori (≤ 25) | 20 | 15 | 5 | 10 |
+| Yuvak/Yuvati A, B, Vadil (26+) | 20 | 5 | 15 | 10 |
+
+(Since 12 Dec 2026 ages 19-25 are Kishor/Kishori, so they get the Kishor values: Game 15 / Puzzle 5 instead of 5 / 15.)
 
 PUT is a partial update (only the rows sent change; 0–10000; each activity + age group once). Response `changed`
 lists `{ activity, ageGroup, from, to }`; audit `sparks.config_changed` with the same list. Content Editor → 403.

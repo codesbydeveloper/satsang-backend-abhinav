@@ -366,12 +366,12 @@ test('reward config: per activity and age group, seeded defaults, Full Admin edi
   const g = await api().get('/api/v1/admin/sparks/config').set(A);
   assert.equal(g.status, 200);
   assert.deepEqual(g.body.activities, ['quiz', 'game', 'puzzle', 'learn']);
-  assert.equal(g.body.ageGroups.length, 9);
-  assert.equal(g.body.rewards.length, 36);
+  assert.equal(g.body.ageGroups.length, 8);
+  assert.equal(g.body.rewards.length, 32);
   assert.ok(g.body.rewards.every((r) => r.isDefault));
   assert.match(g.body.note, /Loyadham/);
   const get = (activity, ageGroup) => g.body.rewards.find((r) => r.activity === activity && r.ageGroup === ageGroup).sparks;
-  for (const young of ['Shishu', 'Bals/Balikas B', 'Kishors/Kishoris B']) assert.ok(get('game', young) > get('puzzle', young), young);
+  for (const young of ['Shishu', 'Bals/Balikas B', 'Kishors/Kishoris']) assert.ok(get('game', young) > get('puzzle', young), young);
   for (const older of ['Yuvak/Yuvatis A', 'Yuvaks/Yuvatis B', 'Vadil']) assert.ok(get('puzzle', older) > get('game', older), older);
   const quizzes = g.body.rewards.filter((r) => r.activity === 'quiz').map((r) => r.sparks);
   assert.ok(quizzes.every((q) => q >= Math.max(...g.body.rewards.filter((r) => r.activity !== 'quiz').map((r) => r.sparks))), 'quizzes high for all');

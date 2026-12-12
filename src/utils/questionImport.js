@@ -44,18 +44,33 @@ const YES = new Set(['y', 'yes', 'true', 'x', '✓', '✔', '1']);
 
 // ---------------------------------------------------------------- the two layouts
 
-/** OLD template: the age-group headers, in AGE_GROUPS order. */
-const AGE_HEADERS = ['Shishu (4 & below)', 'Bals/Balikas A (5-7)', 'Bals/Balikas B (8-9)', 'Bals/Balikas C (10-12)', 'Kishors/Kishoris A (13-15)',
-  'Kishors/Kishoris B (16-18)', 'Yuvaks/Yuvatis A (19-35)', 'Yuvaks/Yuvatis B (36-55)', 'Vadil (56+)'];
+// Age groups: 8 since 12 Dec 2026 (src/utils/ageGroup.js). AGE_HEADERS and AGE_LABELS are read BY POSITION against
+// AGE_GROUPS, so the three lists change together (a test checks the lengths and the order).
+/** OLD template: the age-group headers, in AGE_GROUPS order (the range in brackets is ignored when matching). */
+const AGE_HEADERS = ['Shishu (4 & below)', 'Bals/Balikas A (5-7)', 'Bals/Balikas B (8-9)', 'Bals/Balikas C (10-12)', 'Kishor/Kishori (13-25)',
+  'Yuvak/Yuvati A (26-39)', 'Yuvak/Yuvati B (40-55)', 'Vadil (56+)'];
 /** NEW template: the AGE GROUPS values, in AGE_GROUPS order (matched without spaces and without the bracket). */
-const AGE_LABELS = ['Shishu (0-4)', 'Bals / Balikas A (5-7)', 'Bals / Balikas B (8-9)', 'Bals / Balikas C (10-12)', 'Kishors / Kishoris A (13-15)',
-  'Kishors / Kishoris B (16-18)', 'Yuvaks / Yuvatis A (19-35)', 'Yuvaks / Yuvatis B (36-55)', 'Vadil (56+)'];
+const AGE_LABELS = ['Shishu (0-4)', 'Bals / Balikas A (5-7)', 'Bals / Balikas B (8-9)', 'Bals / Balikas C (10-12)', 'Kishor / Kishori (13-25)',
+  'Yuvak / Yuvati A (26-39)', 'Yuvak / Yuvati B (40-55)', 'Vadil (56+)'];
 const ALL_AGES = 'All Age Groups';
+/**
+ * Names from the 9-group template (before 12 Dec 2026) that still import: Kishors/Kishoris A (13-15) and B (16-18) both
+ * mean Kishor. (The old "Yuvaks / Yuvatis A (19-35)" needs no entry: singular / plural and the bracket are ignored, so it
+ * is the same Yuvak group, with its new range.) Used for the NEW layout's AGE GROUPS values and as OLD layout columns.
+ */
+const OLD_AGE_NAMES = [['Kishors/Kishoris A (13-15)', 'Kishors/Kishoris'], ['Kishors/Kishoris B (16-18)', 'Kishors/Kishoris']];
+/** Group names: "Kishors" = "Kishor", "Yuvatis" = "Yuvati", "Bals/Balikas" = "Bal/Balika" (the sheets use both). */
+const singularNames = (s) => s.replace(/\b(kishor|kishori|yuvak|yuvati|bal|balika)s\b/g, '$1');
+/** OLD layout's age columns: one per group, plus the 9-group sheet's columns (Kishor A or B = Kishor). key age:<n>. */
+const OLD_AGE_COLUMNS = [
+  ...AGE_GROUPS.map((g, i) => ({ header: AGE_HEADERS[i], group: g.key, alias: false })),
+  ...OLD_AGE_NAMES.map(([header, group]) => ({ header, group, alias: true })),
+].map((c, i) => ({ ...c, key: `age:${i}` }));
 
 const OLD_COLUMNS = [
   { key: 'qno', header: 'Q No.' }, { key: 'status', header: 'Status' }, { key: 'writtenBy', header: 'Written by' },
   { key: 'mode', header: 'Mode' }, { key: 'group', header: 'Quiz group / Topic' },
-  ...AGE_GROUPS.map((g, i) => ({ key: `age:${g.key}`, header: AGE_HEADERS[i] })),
+  ...OLD_AGE_COLUMNS.map(({ key, header }) => ({ key, header })),
   { key: 'difficulty', header: 'Difficulty' }, { key: 'type', header: 'Question type' }, { key: 'useIn', header: 'Use in' },
   { key: 'textEn', header: 'Question (English)' }, { key: 'textGu', header: 'Question (Gujarati)' },
   ...Array.from({ length: OPTIONS }, (_x, i) => [{ key: `o${i + 1}en`, header: `Option ${i + 1} (English)` }, { key: `o${i + 1}gu`, header: `Option ${i + 1} (Gujarati)` }]).flat(),
@@ -63,7 +78,9 @@ const OLD_COLUMNS = [
   { key: 'explEn', header: 'Explanation (English, optional)' }, { key: 'explGu', header: 'Explanation (Gujarati, optional)' },
   { key: 'notes', header: 'Notes' }, { key: 'check', header: 'Check' },
 ];
-const OLD_OPTIONAL = new Set(['qno', 'writtenBy', 'notes', 'check', 'image', 'explEn', 'explGu']);
+/** Optional: the Kishor columns (a 9-group sheet has Kishors A + B, an 8-group one Kishor/Kishori) and the old names. */
+const OLD_OPTIONAL = new Set(['qno', 'writtenBy', 'notes', 'check', 'image', 'explEn', 'explGu',
+  ...OLD_AGE_COLUMNS.filter((c) => c.alias || c.group === 'Kishors/Kishoris').map((c) => c.key)]);
 
 /** The NEW template's columns, in order (A … AA). */
 const NEW_COLUMNS = [
@@ -79,8 +96,8 @@ const NEW_COLUMNS = [
 const NEW_EXTRA = [{ key: 'explEn', header: 'ENG. EXPLANATION' }, { key: 'explGu', header: 'GUJ. EXPLANATION' }];
 const NEW_OPTIONAL = new Set(['image', 'writtenBy', 'notes', 'qno', 'check', 'explEn', 'explGu']);
 
-/** OLD headers: norm(); age headers by the group name (the range in brackets may be written differently). */
-const oldHeaderKey = (s) => norm(s).replace(/\s*\([^)]*\)\s*$/, '').trim();
+/** OLD headers: norm(); age headers by the group name (the range in brackets may be written differently; singular = plural). */
+const oldHeaderKey = (s) => singularNames(norm(s).replace(/\s*\([^)]*\)\s*$/, '').trim());
 const OLD_INDEX = new Map(OLD_COLUMNS.map((c) => [c.key.startsWith('age:') ? oldHeaderKey(c.header) : norm(c.header), c.key]));
 const oldKeyOf = (h) => OLD_INDEX.get(norm(h)) || OLD_INDEX.get(oldHeaderKey(h));
 /** NEW headers: case, spaces and dots do not matter ("Eng Opt 1" = "ENG. OPT. 1"); "OPTION" = "OPT". */
@@ -182,7 +199,8 @@ function analyseOld({ row, values: v }, groups) {
   const useIn = USE_WORDS[norm(v.useIn)];
   if (!useIn) err('Use in', v.useIn ? `"Use in" must be Quizzes, Games or Both (not "${v.useIn}")` : 'Choose where it is used (Quizzes, Games or Both)');
 
-  const ageGroups = AGE_GROUPS.filter((g) => YES.has(norm(v[`age:${g.key}`]))).map((g) => g.key);
+  const yes = new Set(OLD_AGE_COLUMNS.filter((c) => YES.has(norm(v[c.key]))).map((c) => c.group));
+  const ageGroups = AGE_GROUPS.filter((g) => yes.has(g.key)).map((g) => g.key);
 
   const pairs = Array.from({ length: OPTIONS }, (_x, i) => ({ textEn: v[`o${i + 1}en`] || null, textGu: v[`o${i + 1}gu`] || null }));
   let last = -1;
@@ -243,8 +261,11 @@ function analyseOld({ row, values: v }, groups) {
 // ---------------------------------------------------------------- NEW layout
 
 const MODE_WORDS = { satsang: 'satsang', sanatan: 'sanatan' };
-const ageKey = (s) => norm(s).replace(/\([^)]*\)/g, '').replace(/\s+/g, '');
-const AGE_INDEX = new Map(AGE_GROUPS.flatMap((g, i) => [g.key, g.label, AGE_LABELS[i], AGE_HEADERS[i]].map((s) => [ageKey(s), g.key])));
+const ageKey = (s) => singularNames(norm(s).replace(/\([^)]*\)/g, '')).replace(/\s+/g, '');
+const AGE_INDEX = new Map([
+  ...AGE_GROUPS.flatMap((g, i) => [g.key, g.label, AGE_LABELS[i], AGE_HEADERS[i]].map((s) => [ageKey(s), g.key])),
+  ...OLD_AGE_NAMES.map(([name, key]) => [ageKey(name), key]),
+]);
 const TRUE_FALSE = [{ textEn: 'True', textGu: 'સાચું' }, { textEn: 'False', textGu: 'ખોટું' }];
 
 /**
@@ -462,6 +483,6 @@ function toCsv(hydrated, { template = false } = {}) {
 }
 
 module.exports = {
-  NEW_COLUMNS, NEW_EXTRA, OLD_COLUMNS, COLUMNS: OLD_COLUMNS, OPTIONS, AGE_HEADERS, AGE_LABELS, ALL_AGES, TYPE_LABELS, READY,
+  NEW_COLUMNS, NEW_EXTRA, OLD_COLUMNS, COLUMNS: OLD_COLUMNS, OPTIONS, AGE_HEADERS, AGE_LABELS, OLD_AGE_NAMES, ALL_AGES, TYPE_LABELS, READY,
   mapHeader, isHeaderRow, sheetRecords, analyse, analyseRecord, report, exportCells, toCsv,
 };

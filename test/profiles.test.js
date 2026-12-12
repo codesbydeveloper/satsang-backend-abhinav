@@ -167,7 +167,7 @@ test('meta config exposes min app version, server time and the Eastern game day'
   assert.equal(r.body.minAppVersion, '1.0.0');
   assert.equal(r.body.gameTimeZone, 'America/New_York');
   assert.match(r.body.gameDay, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(r.body.ageGroups.length, 9);
+  assert.equal(r.body.ageGroups.length, 8);   // 8 since 12 Dec 2026
 });
 
 test('parent report: time heartbeats accumulate per child per Eastern day; only visible in parent mode', async () => {

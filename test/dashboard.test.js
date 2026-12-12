@@ -23,10 +23,10 @@ test('dashboard returns live counts, chart, recent sign-ups and admin activity',
   assert.deepEqual(counts, { accounts: 2, adultAccounts: 1, parentAccounts: 1, profiles: 2, childProfiles: 1, newRegistrationsToday: 2, pendingDeletions: 0,
     studentsToVerify: 0, studentsPendingVerification: 0, studentsInterested: 0 });
   assert.equal(b.timeZone, 'Asia/Kolkata', 'default DASHBOARD_TIMEZONE');
-  assert.equal(b.ageGroups.length, 9);
+  assert.equal(b.ageGroups.length, 8);
   const yuvakA = b.ageGroups.find((g) => g.ageGroup === 'Yuvak/Yuvatis A');
-  assert.deepEqual(yuvakA, { ageGroup: 'Yuvak/Yuvatis A', label: 'Yuvaks/Yuvatis A', count: 1 }, 'stored key stays, label is consistent');
-  assert.equal(b.recentRegistrations.find((x) => x.type === 'adult').ageGroupLabel, 'Yuvaks/Yuvatis A');
+  assert.deepEqual(yuvakA, { ageGroup: 'Yuvak/Yuvatis A', label: 'Yuvak/Yuvati A', count: 1 }, 'stored key stays, label is consistent');
+  assert.equal(b.recentRegistrations.find((x) => x.type === 'adult').ageGroupLabel, 'Yuvak/Yuvati A');
   assert.equal(b.recentRegistrations.find((x) => x.type === 'parent').ageGroupLabel, null);
   assert.equal(b.ageGroups.find((g) => g.ageGroup === 'Bals/Balikas B').count, 1);
   assert.equal(b.registrations.series.length, 7);

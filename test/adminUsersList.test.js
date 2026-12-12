@@ -72,7 +72,7 @@ test('one row per profile, grouped: account row first, then each child with pare
   assert.deepEqual([anil.accountType, anil.name, anil.country, anil.parentAccountId, anil.isParentEmail, anil.studentStatus],
     ['adult', 'Anil Shah', 'IN', null, false, 'not_asked']);
   assert.equal(anil.dob, h.dobYearsAgo(30));
-  assert.equal(anil.ageGroup, 'Yuvaks/Yuvatis A', 'the label, not the key');
+  assert.equal(anil.ageGroup, 'Yuvak/Yuvati A', 'the label, not the key');
   assert.ok(b.rows.every((r) => r.matched), 'no filter: every row matches');
   assert.equal(/password|pin_hash|gender/i.test(JSON.stringify(b)), false);
 });

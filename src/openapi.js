@@ -269,7 +269,7 @@ module.exports = {
         childProfiles: int(), profilesDeleted: int({ nullable: true }), requestedAt: str({ format: 'date-time', description: 'ISO 8601 UTC' }), decidedAt: str({ format: 'date-time', nullable: true, description: 'ISO 8601 UTC' }),
         decidedBy: { ...obj({ id: int(), name: str() }), nullable: true }, decisionNote: str({ nullable: true, description: 'Rejection reason or approval note' }),
       }),
-      AgeGroup: str({ enum: ['Shishu', 'Bals/Balikas A', 'Bals/Balikas B', 'Bals/Balikas C', 'Kishors/Kishoris A', 'Kishors/Kishoris B', 'Yuvak/Yuvatis A', 'Yuvaks/Yuvatis B', 'Vadil'] }),
+      AgeGroup: str({ enum: AGE_GROUP_KEYS, description: 'Age group key (src/utils/ageGroup.js; labels and ages in GET /meta/config ageGroups). 12 Dec 2026: 8 groups; Kishors/Kishoris (13-25) replaced Kishors/Kishoris A and B; Yuvak/Yuvatis A is 26-39, Yuvaks/Yuvatis B 40-55.' }),
     },
   },
   paths: {
@@ -685,7 +685,7 @@ module.exports = {
         generatedAt: str({ format: 'date-time' }), timeZone: str({ example: 'Asia/Kolkata', description: 'DASHBOARD_TIMEZONE' }),
         totals: obj({ accounts: int(), adultAccounts: int(), parentAccounts: int(), profiles: int(), childProfiles: int(), newRegistrationsToday: int(), todayStartsAt: str({ format: 'date-time', description: 'Start of today in timeZone, as UTC' }), pendingDeletions: int(),
           studentsToVerify: int(), studentsPendingVerification: int(), studentsInterested: int() }),
-        ageGroups: { type: 'array', items: obj({ ageGroup: ref('AgeGroup'), label: str({ example: 'Yuvaks/Yuvatis A' }), count: int() }) },
+        ageGroups: { type: 'array', items: obj({ ageGroup: ref('AgeGroup'), label: str({ example: 'Yuvak/Yuvati A' }), count: int() }) },
         registrations: obj({ days: int(), total: int(), series: { type: 'array', items: obj({ date: str({ format: 'date' }), count: int() }) } }),
         modes: { type: 'array', items: obj({ key: str({ enum: ['sanatan', 'satsang', 'not_set'] }), count: int() }) },
         languages: { type: 'array', items: obj({ key: str({ enum: ['en', 'gu'] }), count: int() }) },

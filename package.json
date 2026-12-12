@@ -11,6 +11,7 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "migrate": "node scripts/migrate.js",
+    "check:age-groups": "node scripts/check-age-groups.js",
     "seed:admin": "node scripts/seed-admin.js",
     "seed:dressup-placeholders": "node scripts/seed-dressup-placeholders.js",
     "seed:questions-sample": "node scripts/seed-questions-sample.js",

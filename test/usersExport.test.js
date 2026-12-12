@@ -95,7 +95,7 @@ test('CSV: BOM, headers, file name, family grouping, ids, escaping and Gujarati'
   assert.deepEqual(kidB.slice(1, 8), ['કૃષ્ણ_b', 'Child', 'United Kingdom', h.dobYearsAgo(9, 30), 'Bals/Balikas B', 'parent@example.org', 'Interested']);
   assert.match(kidB[9], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   const anil = data.find((x) => x[1] === 'anil_a');
-  assert.deepEqual(anil.slice(0, 8), ['Shah, "Anil" Kumar', 'anil_a', 'Adult', 'India', h.dobYearsAgo(30), 'Yuvaks/Yuvatis A', 'anil@example.org', 'Not answered']);
+  assert.deepEqual(anil.slice(0, 8), ['Shah, "Anil" Kumar', 'anil_a', 'Adult', 'India', h.dobYearsAgo(30), 'Yuvak/Yuvati A', 'anil@example.org', 'Not answered']);
   assert.deepEqual(anil.slice(10), [String(s.anil.account.id), String(s.anil.profiles[0].id), '']);
   // Sparks: the real balance, right after Class status (same place as the Users table)
   const bal = async (id) => String((await api().get(`/api/v1/admin/profiles/${id}/sparks`).set(bearer(s.token))).body.balance);

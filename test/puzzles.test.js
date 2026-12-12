@@ -15,7 +15,7 @@ beforeEach(h.resetDb);
 after(() => h.pool.end());
 
 const KID = 'Bals/Balikas B';       // 8 years; puzzle reward 5
-const OLDER = 'Kishors/Kishoris A'; // 14 years
+const OLDER = 'Kishors/Kishoris'; // 14 years
 const EN = ['Diwali', 'Holi', 'Navratri', 'Janmashtami', 'Uttarayan'];
 const GU = ['સ્વામિનારાયણ', 'કૃષ્ણ', 'લક્ષ્મી', 'રામ', 'સત્સંગ'];
 const words = (list) => list.map((word) => ({ word, hint: `hint ${word}` }));

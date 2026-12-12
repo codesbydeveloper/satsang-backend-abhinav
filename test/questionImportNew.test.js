@@ -149,7 +149,7 @@ test('valid variants: games without a group, multi-select, True / False written 
     good({ 'ENG. QUESTION': 'Pick two', 'GUJ. QUESTION': 'બે પસંદ કરો', 'QUESTION TYPE': 'multi-select', 'CORRECT ANSWER': '1, 3' }),
     good({ 'ENG. QUESTION': 'Is it true?', 'GUJ. QUESTION': 'સાચું છે?', 'QUESTION TYPE': 'True/False', ...opts([['True', 'સાચું'], ['False', 'ખોટું'], ['', '']]), 'CORRECT ANSWER': 'False' }),
     good({ 'ENG. QUESTION': 'All ages?', 'GUJ. QUESTION': 'બધી ઉંમર?', 'AGE GROUPS': 'all age groups' }),
-    good({ 'ENG. QUESTION': 'Spacing?', 'GUJ. QUESTION': 'અંતર?', 'AGE GROUPS': 'Bals/Balikas A (5–7),  Kishors /Kishoris B (16 - 18); Yuvak/Yuvatis A, Shishu (4 & below)' }),
+    good({ 'ENG. QUESTION': 'Spacing?', 'GUJ. QUESTION': 'અંતર?', 'AGE GROUPS': 'Bals/Balikas A (5–7),  Kishor /Kishori (13 - 25); Yuvak/Yuvatis A, Shishu (4 & below)' }),
     good({ 'ENG. QUESTION': 'Both modes?', 'GUJ. QUESTION': 'બંને?', MODE: 'Sanatan, Satsang', 'QUIZ GROUP / TOPIC': 'Ramayana, Sabha 1-10' }),
     good({ 'ENG. QUESTION': 'Both, one group?', 'GUJ. QUESTION': 'બંને, એક જૂથ?', MODE: 'Satsang, Sanatan', 'WRITTEN BY': 'Asha', NOTES: 'Check spelling', 'Q NO.': '99', CHECK: 'whatever' }),
   ];
@@ -158,7 +158,7 @@ test('valid variants: games without a group, multi-select, True / False written 
   const q = (n) => r.body.rows.find((x) => x.row === n).question;
   assert.deepEqual(q(2).quizGroupIds, []);
   assert.deepEqual(q(5).ageGroups, AGE_GROUP_KEYS);
-  assert.deepEqual(q(6).ageGroups, ['Shishu', 'Bals/Balikas A', 'Kishors/Kishoris B', 'Yuvak/Yuvatis A']);
+  assert.deepEqual(q(6).ageGroups, ['Shishu', 'Bals/Balikas A', 'Kishors/Kishoris', 'Yuvak/Yuvatis A']);
   assert.deepEqual(q(7).modes, ['sanatan', 'satsang']);
   assert.deepEqual(q(7).quizGroups, ['Ramayana', 'Sabha 1-10']);
   // both modes but only a Satsang group: imported, with a warning that it is not in Sanatan quizzes
