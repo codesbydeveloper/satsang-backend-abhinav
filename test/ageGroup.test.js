@@ -45,7 +45,7 @@ test('DOB validation', () => {
   assert.equal(isValidDob('2000-02-29'), true);
 });
 
-test('labels (12 Dec 2026): "Kishor/Kishori", "Yuvak/Yuvati A", "Yuvak/Yuvati B"; same names as the app en.json once the app has the 8 groups', (t) => {
+test('labels (12 Dec 2026): "Kishor/Kishori", "Yuvak/Yuvati A", "Yuvak/Yuvati B"; same names as the app en.json (app 523552e)', (t) => {
   const { AGE_GROUPS, ageGroupLabel } = require('../src/utils/ageGroup');
   assert.equal(ageGroupLabel('Kishors/Kishoris'), 'Kishor/Kishori');
   assert.equal(ageGroupLabel('Yuvak/Yuvatis A'), 'Yuvak/Yuvati A');
@@ -57,7 +57,6 @@ test('labels (12 Dec 2026): "Kishor/Kishori", "Yuvak/Yuvati A", "Yuvak/Yuvati B"
   const en = path.join(__dirname, '../../satsang-app-abhinav/Assets/_Project/Localization/en.json');
   if (!fs.existsSync(en)) return t.skip('the app repo is not checked out next to this one (CI)');
   const strings = JSON.parse(fs.readFileSync(en, 'utf8'));
-  if (strings['age_group.kishors_a'] !== undefined) return t.skip('the app still has the 9 old age groups: update its en.json / gu.json and ProfileRules.AgeGroups (12 Dec 2026)');
   const appLabels = Object.entries(strings).filter(([k]) => k.startsWith('age_group.')).map(([, v]) => v);
   assert.deepEqual(AGE_GROUPS.map((g) => g.label), appLabels);
 });
