@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const h = require('./helpers');
 const { api, bearer } = h;
 const spinWinners = require('../src/services/spinWinners');
-const { toSql } = require('../src/utils/time');
+const { toSql, TZ, startOfDayIn } = require('../src/utils/time');
 
 beforeEach(h.resetDb);
 after(() => h.pool.end());
@@ -28,12 +28,17 @@ async function admin(role = 'full_admin', email = 'boss@example.org') {
 test('only today\'s top-reward spins, newest first, each profile once, at most 5, usernames only', async () => {
   const ps = [];
   for (const u of ['asha_a', 'bina_b', 'chetan_c', 'dev_d', 'esha_e', 'farid_f', 'gopi_g']) ps.push(await profile(u));
+  // spun_at is stored to the whole second: every spin gets its own second, counted back from ONE base time (a
+  // millisecond Date.now() per insert could put two spins in the same second, ordered by id). The base is at least
+  // 20 s into the New York day, so all of them are today whatever the time of day (later today is fine too).
+  const base = Math.max(Math.floor(Date.now() / 1000) * 1000, startOfDayIn(TZ).getTime() + 20000);
+  const at = (s) => new Date(base - s * 1000);
   // 100 is the top of the default wheel; a lower reward does not count
-  await spinRow(ps[0].id, 50, ago(1000));
+  await spinRow(ps[0].id, 50, at(0));
   // asha wins twice: listed once, at her newest win
-  await spinRow(ps[0].id, 100, ago(9000));
-  for (let i = 1; i < 7; i++) await spinRow(ps[i].id, 100, ago(i * 1000));
-  await spinRow(ps[0].id, 100, ago(500));
+  await spinRow(ps[0].id, 100, at(10));
+  for (let i = 1; i < 7; i++) await spinRow(ps[i].id, 100, at(i + 1));
+  await spinRow(ps[0].id, 100, at(1));
 
   const r = await api().get('/api/v1/spin/winners/today');
   assert.equal(r.status, 200);
