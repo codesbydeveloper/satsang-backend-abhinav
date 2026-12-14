@@ -129,8 +129,16 @@ test('tap maths: inside the circle hits, outside misses; circles stay round on a
   const id = await addPuzzle();
   const { kids: [kid] } = await family();
   const s = await started(kid, id);
-  assert.deepEqual((await tap(kid, s, 0.24, 0.2)).body, { hit: true, index: 0, found: 1, total: 5, alreadyFound: false });
-  assert.deepEqual((await tap(kid, s, 0.26, 0.2)).body, { hit: false, found: 1, total: 5, wrongTapsLeft: 49 });
+  // a hit: the area of THAT difference (not the tap point), so the app can draw the ring exactly on it
+  assert.deepEqual((await tap(kid, s, 0.24, 0.2)).body, { hit: true, index: 0, x: 0.2, y: 0.2, r: 0.05, found: 1, total: 5, alreadyFound: false });
+  // a miss: never an area
+  const miss = await tap(kid, s, 0.26, 0.2);
+  assert.deepEqual(miss.body, { hit: false, found: 1, total: 5, wrongTapsLeft: 49 });
+  for (const key of ["index", "x", "y", "r"]) assert.ok(!(key in miss.body), `a miss returns no ${key}`);
+  // only the one difference hit: no other area, no list
+  const other = await tap(kid, s, 0.72, 0.75);
+  assert.deepEqual(other.body, { hit: true, index: 4, x: 0.7, y: 0.7, r: 0.08, found: 2, total: 5, alreadyFound: false });
+  assert.ok(!/differences|\[/.test(JSON.stringify(other.body)));
   for (const bad of [{ x: 1.5, y: 0.2 }, { x: -0.1, y: 0.2 }, { x: '0.2', y: 0.2 }, { x: 0.2 }]) {
     fails(await api().post(`/api/v1/puzzle-sessions/${s}/tap`).set(kid.auth).send(bad), 400, 'VALIDATION_ERROR');
   }
@@ -142,7 +150,7 @@ test('taps: a found difference counts once (also two taps at the same time)', as
   const s = await started(kid, id);
   assert.equal((await tap(kid, s, 0.5, 0.2)).body.found, 1);
   const again = await tap(kid, s, 0.51, 0.21);
-  assert.deepEqual(again.body, { hit: true, index: 1, found: 1, total: 5, alreadyFound: true });
+  assert.deepEqual(again.body, { hit: true, index: 1, x: 0.5, y: 0.2, r: 0.05, found: 1, total: 5, alreadyFound: true });
   const both = await Promise.all([tap(kid, s, 0.8, 0.2), tap(kid, s, 0.8, 0.2), tap(kid, s, 0.3, 0.7)]);
   assert.deepEqual(both.map((r) => r.status), [200, 200, 200]);
   assert.deepEqual(both.filter((r) => r.body.index === 2).map((r) => r.body.alreadyFound).sort(), [false, true]);

@@ -1,4 +1,4 @@
-# Puzzles, part 1: Word Search (Milestone 3, contract 6.6)
+# Puzzles: Word Search and Guess the Difference (Milestone 3, contract 6.6)
 
 Setup: `npm run migrate` (migration 032), then `npm run seed:puzzles-sample` (5 sample puzzles; `-- --remove` deletes them).
 
@@ -20,6 +20,38 @@ curl -X POST '{{base}}/puzzle-sessions/{{sessionId}}/complete' -H 'Authorization
 # the same puzzle in Gujarati
 curl -X POST '{{base}}/puzzle-sessions/{{sessionId}}/complete' -H 'Authorization: Bearer {{childToken}}' -H 'Content-Type: application/json' -d '{"foundWords":["દિવાળી","હોળી","નવરાત્રી","જન્માષ્ટમી","ઉત્તરાયણ"],"durationSeconds":45,"hintsUsed":0}'
 ```
+
+## App: Guess the Difference (puzzles part 2)
+
+Setup: `npm run migrate` (migration 038), then `npm run seed:puzzles-sample` (adds 5 [Sample] Guess the Difference puzzles).
+The start returns pictures A + B, their size and `differenceCount`, never where the differences are. Every tap is checked
+here; `x`, `y` are 0..1 of the picture (either picture).
+
+```bash
+curl -X POST '{{base}}/puzzles/{{puzzleId}}/start' -H 'Authorization: Bearer {{childToken}}'
+
+curl -X POST '{{base}}/puzzle-sessions/{{sessionId}}/tap' -H 'Authorization: Bearer {{childToken}}' -H 'Content-Type: application/json' -d '{"x":0.24,"y":0.2}'
+
+curl -X POST '{{base}}/puzzle-sessions/{{sessionId}}/hint' -H 'Authorization: Bearer {{childToken}}'
+
+# only when every difference was found by taps; at least differences x 4 seconds after the start. No foundWords.
+curl -X POST '{{base}}/puzzle-sessions/{{sessionId}}/complete' -H 'Authorization: Bearer {{childToken}}' -H 'Content-Type: application/json' -d '{"durationSeconds":45,"hintsUsed":0}'
+```
+
+A **hit** returns the area of that one difference (`x`, `y` = its centre in 0..1 of the picture, `r` = its radius as a
+share of the picture's shorter side), so the app draws the ring exactly on it. A second tap on it: the same area with
+`alreadyFound: true` (counted once). A **miss** never returns an area.
+
+```json
+{ "hit": true, "index": 0, "x": 0.2, "y": 0.2, "r": 0.05, "found": 1, "total": 5, "alreadyFound": false }
+{ "hit": false, "found": 1, "total": 5, "wrongTapsLeft": 49 }
+```
+
+Hint: `{ "index": 3, "x": 0.3, "y": 0.7, "r": 0.08, "hintsUsed": 1, "found": 1, "total": 5 }` (the same difference until it
+is found; it does not find it). Errors: 409 `TOO_MANY_WRONG_TAPS` after 50 misses (start again), 409
+`ALL_DIFFERENCES_FOUND` (hint), 409 `PUZZLE_SESSION_EXPIRED` / `PUZZLE_ALREADY_COMPLETED`, 404 `PUZZLE_SESSION_NOT_FOUND`,
+400 `PUZZLE_TYPE_MISMATCH` (a Word Search session), complete: 400 `PUZZLE_NOT_COMPLETE` / `PUZZLE_TOO_FAST`. Taps: 120 a
+minute per session.
 
 ## Admin: puzzles
 

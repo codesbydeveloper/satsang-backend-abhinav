@@ -83,8 +83,10 @@ async function openDifferenceSession(c, profileId, sessionId, now) {
 const saveProgress = (c, id, progress) => c.query('UPDATE puzzle_sessions SET progress = ? WHERE id = ?', [JSON.stringify(progress), id]);
 
 /**
- * A tap at { x, y } (0..1 of the picture): { hit: true, index, found, total, alreadyFound } or { hit: false, found, total,
- * wrongTapsLeft }. A found difference counts once. After MAX_WRONG_TAPS misses every tap is refused (start again).
+ * A tap at { x, y } (0..1 of the picture): { hit: true, index, x, y, r, found, total, alreadyFound } or { hit: false, found,
+ * total, wrongTapsLeft }. A hit returns the area of THAT difference only (x, y its centre, r of the shorter side), so the app
+ * draws the ring exactly on it; a miss never returns an area. A found difference counts once. After MAX_WRONG_TAPS misses
+ * every tap is refused (start again).
  */
 async function tap(profileId, sessionId, point, now = new Date()) {
   return tx(async (c) => {
@@ -104,7 +106,8 @@ async function tap(profileId, sessionId, point, now = new Date()) {
       progress.found.push(index);
       await saveProgress(c, s.id, progress);
     }
-    return { hit: true, index, found: progress.found.length, total, alreadyFound };
+    const { x, y, r } = played.differences[index];
+    return { hit: true, index, x, y, r, found: progress.found.length, total, alreadyFound };
   });
 }
 
