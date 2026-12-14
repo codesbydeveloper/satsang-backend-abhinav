@@ -8,6 +8,7 @@ const { badRequest, conflict, forbidden, notFound } = require('../../utils/error
 const { AGE_GROUP_KEYS } = require('../../utils/ageGroup');
 const { etDate } = require('../../utils/time');
 const P = require('../../utils/puzzles');
+const Q = require('../../utils/questions');
 
 // Puzzles admin (Milestone 3, contract 6.6). Full Admin + Content Editor, as the Question Bank; deleting is Full Admin
 // only and only for a draft (unpublish first). Every change is audited.
@@ -87,7 +88,7 @@ router.delete('/featured/:date', validate(dayParam, 'params'), async (req, res) 
 // ---------------------------------------------------------------- one puzzle
 
 router.post('/', validate(P.createSchema), async (req, res) => {
-  const p = { ...req.body, content: P.parseContent(req.body.type, req.body.content) };
+  const p = { ...req.body, content: P.parseContent(req.body.type, P.fromAdmin(req.body.type, req.body.content)) };
   const id = await tx((c) => P.insertPuzzle(c, p, { adminId: req.admin.id }));
   await audit(req, 'puzzle.created', { entityType: 'puzzle', entityId: id, details: { type: p.type, titleEn: p.titleEn ?? null, titleGu: p.titleGu ?? null } });
   res.status(201).json({ puzzle: await out(id) });
@@ -104,7 +105,7 @@ router.patch('/:id', validate(idParam, 'params'), validate(P.patchSchema), async
   const { before, after } = await tx(async (c) => {
     const cur = await P.loadPuzzle(id, c.query, { lock: true });
     const next = { ...cur.p, ...b };
-    next.content = P.parseContent(cur.p.type, b.content === undefined ? cur.p.content : b.content);   // every save: stored words too
+    next.content = P.parseContent(cur.p.type, b.content === undefined ? cur.p.content : P.fromAdmin(cur.p.type, b.content, cur.p.content));   // every save: stored content too
     if (b.ageGroups) next.ageGroups = P.sortAges(b.ageGroups);
     if (!next.titleEn && !next.titleGu) throw badRequest('VALIDATION_ERROR', 'Some fields are invalid', [{ field: 'titleEn', message: 'Write the title (English or Gujarati)' }]);
     if (cur.row.status === 'published') P.assertPublishable(next);
@@ -142,8 +143,48 @@ router.delete('/:id', validate(idParam, 'params'), async (req, res) => {
     await c.query('DELETE FROM puzzles WHERE id = ?', [id]);
     return cur.row;
   });
+  const content = P.fromJson(row.content);
+  for (const side of ['imageA', 'imageB']) await P.removeImageIfUnused(content?.[side]?.path);
   await audit(req, 'puzzle.deleted', { entityType: 'puzzle', entityId: id, details: { type: row.type, titleEn: row.title_en, titleGu: row.title_gu } });
   res.json({ deleted: true, id });
+});
+
+// ---------------------------------------------------------------- Guess the Difference pictures
+
+// PUT: multipart/form-data, the PNG or JPEG in the field "file" (≤ 5 MB, ≤ 4096 px a side). side a = the original,
+// b = with the differences. A published puzzle must stay publishable (A and B the same shape). Audited.
+const sideParams = z.object({ id: z.coerce.number().int().positive(), side: z.enum(['a', 'b']) });
+const sideKey = (side) => (side === 'a' ? 'imageA' : 'imageB');
+async function setImage(req, img) {
+  const { id, side } = req.validated.params;
+  const key = sideKey(side);
+  const before = await tx(async (c) => {
+    const cur = await P.loadPuzzle(id, c.query, { lock: true });
+    if (cur.p.type !== 'guess_difference') throw badRequest('PUZZLE_TYPE_MISMATCH', 'Only a Guess the Difference puzzle has pictures A and B');
+    if (!img && !cur.p.content[key]) throw notFound('IMAGE_NOT_FOUND', `This puzzle has no picture ${side.toUpperCase()}`);
+    const next = { ...cur.p, content: P.parseContent(cur.p.type, { ...cur.p.content, [key]: img }) };
+    if (cur.row.status === 'published') P.assertPublishable(next);
+    await P.updatePuzzle(c, id, next, req.admin.id);
+    return cur.p.content[key];
+  });
+  if (before && before.path !== img?.path) await P.removeImageIfUnused(before.path);
+  return { id, side, before };
+}
+
+router.put('/:id/images/:side', Q.uploadImage, validate(sideParams, 'params'), async (req, res) => {
+  const a = await Q.inspectImage(req.file, P.IMAGE_FOLDER);
+  const img = { path: a.path, sha256: a.sha256, width: a.width, height: a.height, size: a.size, fileName: a.fileName || null };
+  let r;
+  try { r = await setImage(req, img); } catch (e) { await P.removeImageIfUnused(a.path); throw e; }
+  await audit(req, r.before ? 'puzzle.image_replaced' : 'puzzle.image_uploaded', { entityType: 'puzzle', entityId: r.id, details: {
+    side: r.side, fileName: img.fileName, size: img.size, width: img.width, height: img.height, version: img.sha256.slice(0, 16) } });
+  res.json({ puzzle: await out(r.id) });
+});
+
+router.delete('/:id/images/:side', validate(sideParams, 'params'), async (req, res) => {
+  const r = await setImage(req, null);
+  await audit(req, 'puzzle.image_removed', { entityType: 'puzzle', entityId: r.id, details: { side: r.side, fileName: r.before.fileName ?? null } });
+  res.json({ puzzle: await out(r.id) });
 });
 
 module.exports = router;

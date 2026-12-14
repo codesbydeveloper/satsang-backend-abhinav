@@ -37,6 +37,7 @@ const putSchema = z.object({
   }).refine((r) => Object.keys(r).length > 0, 'Send at least one rule').optional(),
   puzzleRules: z.object({
     minSecondsPerWord: rule(PUZZLE_SETTINGS.puzzle_min_seconds_per_word),
+    minSecondsPerDifference: rule(PUZZLE_SETTINGS.puzzle_min_seconds_per_difference),
     rewardsPerPuzzlePerDay: rule(PUZZLE_SETTINGS.puzzle_rewards_per_day),
     featuredBonus: rule(PUZZLE_SETTINGS.puzzle_featured_bonus),
   }).refine((r) => Object.keys(r).length > 0, 'Send at least one rule').optional(),
@@ -53,6 +54,7 @@ router.put('/config', validate(putSchema), async (req, res) => {
   const puzzlesBefore = await puzzles.getRules();
   const puzzleValues = {};
   if (puzzleRules.minSecondsPerWord !== undefined) puzzleValues.puzzle_min_seconds_per_word = puzzleRules.minSecondsPerWord;
+  if (puzzleRules.minSecondsPerDifference !== undefined) puzzleValues.puzzle_min_seconds_per_difference = puzzleRules.minSecondsPerDifference;
   if (puzzleRules.rewardsPerPuzzlePerDay !== undefined) puzzleValues.puzzle_rewards_per_day = puzzleRules.rewardsPerPuzzlePerDay;
   if (puzzleRules.featuredBonus !== undefined) puzzleValues.puzzle_featured_bonus = puzzleRules.featuredBonus;
   await writeSettings(puzzleValues, req.admin.id, PUZZLE_SETTINGS);

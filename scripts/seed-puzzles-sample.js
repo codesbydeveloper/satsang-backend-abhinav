@@ -1,4 +1,5 @@
-// Adds 5 sample Word Search puzzles (English + Gujarati), clearly marked as placeholders ("[Sample]", is_sample = 1),
+// Adds 5 sample Word Search puzzles (English + Gujarati) and 5 sample Guess the Difference puzzles (pictures drawn in
+// code, stored in MEDIA_DIR/puzzles), clearly marked as placeholders ("[Sample]", is_sample = 1),
 // published so the app can play them. Safe to run again (existing samples are skipped).
 //   npm run seed:puzzles-sample                 add the samples
 //   npm run seed:puzzles-sample -- --remove     delete every sample puzzle

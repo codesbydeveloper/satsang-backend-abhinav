@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { query, tx } = require('../db');
-const { badRequest, conflict, notFound } = require('../utils/errors');
+const { ApiError, badRequest, conflict, notFound } = require('../utils/errors');
 const { toSql, addMinutes, fromSql, etDate } = require('../utils/time');
 const { effectiveAgeGroup } = require('../utils/profiles');
 const { readSettings, PUZZLE_SETTINGS } = require('../utils/appSettings');
@@ -15,7 +15,8 @@ const sparks = require('./sparks');
  */
 const SESSION_MINUTES = 30;
 
-const rulesView = (s) => ({ minSecondsPerWord: s.puzzle_min_seconds_per_word, rewardsPerPuzzlePerDay: s.puzzle_rewards_per_day, featuredBonus: s.puzzle_featured_bonus });
+const rulesView = (s) => ({
+  minSecondsPerWord: s.puzzle_min_seconds_per_word, minSecondsPerDifference: s.puzzle_min_seconds_per_difference, rewardsPerPuzzlePerDay: s.puzzle_rewards_per_day, featuredBonus: s.puzzle_featured_bonus });
 const getRules = async (c) => rulesView(await readSettings(PUZZLE_SETTINGS, c));
 
 /** Published, playable and for an age group. Params: [PLAYABLE, ageGroup]. */
@@ -51,21 +52,86 @@ async function list(profile, now = new Date()) {
 async function start(profile, puzzleId, now = new Date()) {
   const row = (await query(`SELECT p.* ${USABLE} AND p.id = ?`, [P.PLAYABLE, effectiveAgeGroup(profile), puzzleId]))[0];
   if (!row) throw notFound('PUZZLE_NOT_FOUND', 'This puzzle is not available');
-  const content = P.HANDLERS[row.type].play(P.fromJson(row.content), profile.content_language);
+  const handler = P.HANDLERS[row.type];
+  const content = handler.play(P.fromJson(row.content), profile.content_language);
+  const progress = handler.initialProgress ? handler.initialProgress() : null;
   const id = crypto.randomUUID();
   const expires = addMinutes(now, SESSION_MINUTES);
   // abandoned puzzles of this profile are not kept
   await query('DELETE FROM puzzle_sessions WHERE profile_id = ? AND completed_at IS NULL AND expires_at < ?', [profile.id, toSql(addMinutes(now, -24 * 60))]);
-  await query('INSERT INTO puzzle_sessions (id, profile_id, puzzle_id, type, content, created_at, expires_at) VALUES (?,?,?,?,?,?,?)',
-    [id, profile.id, row.id, row.type, JSON.stringify(content), toSql(now), toSql(expires)]);
+  await query('INSERT INTO puzzle_sessions (id, profile_id, puzzle_id, type, content, progress, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)',
+    [id, profile.id, row.id, row.type, JSON.stringify(content), progress && JSON.stringify(progress), toSql(now), toSql(expires)]);
   return {
     sessionId: id, expiresAt: toSql(expires),
     puzzle: { id: Number(row.id), type: row.type, title: P.title(row), featured: (await featuredOn(etDate(now))) === Number(row.id) },
-    content,
+    content: handler.view ? handler.view(content) : content,
   };
 }
 
-/** result: { durationSeconds, hintsUsed, foundWords (Word Search) }. A refused result leaves the session open. */
+/**
+ * An open Guess the Difference session of the profile, locked for the rest of the transaction (taps and hints of one
+ * session queue up, so a difference is never counted twice). Returns { s, played, progress }.
+ */
+async function openDifferenceSession(c, profileId, sessionId, now) {
+  const s = (await c.query('SELECT * FROM puzzle_sessions WHERE id = ? AND profile_id = ? FOR UPDATE', [sessionId, profileId]))[0];
+  if (!s) throw notFound('PUZZLE_SESSION_NOT_FOUND', 'Puzzle not found');
+  if (s.type !== 'guess_difference') throw badRequest('PUZZLE_TYPE_MISMATCH', 'Only Guess the Difference is played with taps and hints');
+  if (s.completed_at) throw conflict('PUZZLE_ALREADY_COMPLETED', 'This puzzle was already completed');
+  if (fromSql(s.expires_at) <= now) throw conflict('PUZZLE_SESSION_EXPIRED', 'The time for this puzzle is over: start it again');
+  return { s, played: P.fromJson(s.content), progress: P.fromJson(s.progress) || P.HANDLERS.guess_difference.initialProgress() };
+}
+const saveProgress = (c, id, progress) => c.query('UPDATE puzzle_sessions SET progress = ? WHERE id = ?', [JSON.stringify(progress), id]);
+
+/**
+ * A tap at { x, y } (0..1 of the picture): { hit: true, index, found, total, alreadyFound } or { hit: false, found, total,
+ * wrongTapsLeft }. A found difference counts once. After MAX_WRONG_TAPS misses every tap is refused (start again).
+ */
+async function tap(profileId, sessionId, point, now = new Date()) {
+  return tx(async (c) => {
+    const { s, played, progress } = await openDifferenceSession(c, profileId, sessionId, now);
+    const total = played.differences.length;
+    if (progress.wrongTaps >= P.MAX_WRONG_TAPS) {
+      throw new ApiError(409, 'TOO_MANY_WRONG_TAPS', 'Too many wrong taps: start this puzzle again', { maxWrongTaps: P.MAX_WRONG_TAPS });
+    }
+    const index = P.HANDLERS.guess_difference.hitIndex(played, point);
+    if (index < 0) {
+      progress.wrongTaps += 1;
+      await saveProgress(c, s.id, progress);
+      return { hit: false, found: progress.found.length, total, wrongTapsLeft: P.MAX_WRONG_TAPS - progress.wrongTaps };
+    }
+    const alreadyFound = progress.found.includes(index);
+    if (!alreadyFound) {
+      progress.found.push(index);
+      await saveProgress(c, s.id, progress);
+    }
+    return { hit: true, index, found: progress.found.length, total, alreadyFound };
+  });
+}
+
+/**
+ * A hint: the area of ONE difference not found yet, for the app to highlight. Asking again before it is found returns
+ * the same one and is not counted again; hintsUsed = the differences shown this way.
+ */
+async function hint(profileId, sessionId, now = new Date()) {
+  return tx(async (c) => {
+    const { s, played, progress } = await openDifferenceSession(c, profileId, sessionId, now);
+    const open = played.differences.map((_, i) => i).filter((i) => !progress.found.includes(i));
+    if (!open.length) throw conflict('ALL_DIFFERENCES_FOUND', 'Every difference is already found');
+    let index = progress.hinted.find((i) => open.includes(i));
+    if (index === undefined) {
+      [index] = open;
+      progress.hinted.push(index);
+      await saveProgress(c, s.id, progress);
+    }
+    const { x, y, r } = played.differences[index];
+    return { index, x, y, r, hintsUsed: progress.hinted.length, found: progress.found.length, total: played.differences.length };
+  });
+}
+
+/**
+ * result: { durationSeconds, hintsUsed, foundWords (Word Search) }. Guess the Difference: every difference must have been
+ * found by taps, and hintsUsed is the server's count. A refused result leaves the session open.
+ */
 async function complete(profileId, sessionId, result, now = new Date()) {
   return tx(async (c) => {
     // The profile lock first (the ledger's lock): two completes of one profile queue up, so "once per day" holds.
@@ -78,7 +144,9 @@ async function complete(profileId, sessionId, result, now = new Date()) {
     const handler = P.HANDLERS[s.type];
     const played = P.fromJson(s.content);
     const rules = await getRules(c);
-    handler.check(played, result);
+    const progress = P.fromJson(s.progress);
+    handler.check(played, result, progress);
+    const hintsUsed = handler.hintsUsed ? handler.hintsUsed(progress) : result.hintsUsed;
     // The app's time is not trusted on its own: the server's clock since the start must allow it too.
     const minSeconds = handler.minSeconds(played, rules);
     const elapsed = (now - fromSql(s.created_at)) / 1000;
@@ -102,7 +170,7 @@ async function complete(profileId, sessionId, result, now = new Date()) {
         note: featuredBonus ? `Includes Featured bonus ${featuredBonus}` : null }, c);
     }
     await c.query('UPDATE puzzle_sessions SET completed_at = ?, puzzle_day = ?, duration_seconds = ?, hints_used = ?, rewarded = ?, sparks_earned = ?, featured_bonus = ? WHERE id = ?',
-      [toSql(now), day, result.durationSeconds, result.hintsUsed, earned ? 1 : 0, earned, featuredBonus, s.id]);
+      [toSql(now), day, result.durationSeconds, hintsUsed, earned ? 1 : 0, earned, featuredBonus, s.id]);
     return {
       sessionId: s.id, puzzleId: s.puzzle_id == null ? null : Number(s.puzzle_id),
       sparksEarned: earned, featuredBonus, reason, balance: await sparks.getBalance(profileId, c),
@@ -110,4 +178,4 @@ async function complete(profileId, sessionId, result, now = new Date()) {
   });
 }
 
-module.exports = { SESSION_MINUTES, getRules, list, start, complete };
+module.exports = { SESSION_MINUTES, getRules, list, start, tap, hint, complete };

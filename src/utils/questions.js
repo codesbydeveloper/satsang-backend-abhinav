@@ -379,8 +379,8 @@ const uploadImage = (req, res, next) => {
     });
 };
 
-/** A PNG or JPEG picture for a question (≤ 5 MB, ≤ 4096 px a side); returns what storeImage needs. */
-async function inspectImage(file) {
+/** A PNG or JPEG picture for a question, or a puzzle (folder 'puzzles'): ≤ 5 MB, ≤ 4096 px a side. Stored under MEDIA_DIR/<folder>. */
+async function inspectImage(file, folder = 'questions') {
   if (!file || !file.buffer || !file.buffer.length) throw badRequest('FILE_REQUIRED', 'Choose a PNG or JPEG picture (form field "file")');
   const ext = path.extname(file.originalname || '').slice(1).toLowerCase();
   const declared = String(file.mimetype || '').toLowerCase().split(';')[0].trim();
@@ -395,7 +395,7 @@ async function inspectImage(file) {
   }
   const sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
   const extOut = meta.format === 'png' ? 'png' : 'jpg';
-  const rel = await storeFile('questions', { ext: extOut, sha256, buffer: file.buffer });
+  const rel = await storeFile(folder, { ext: extOut, sha256, buffer: file.buffer });
   return { path: rel, sha256, width: meta.width, height: meta.height, size: file.buffer.length, fileName: String(file.originalname || '').slice(0, MAX.imageFileName) };
 }
 

@@ -2,6 +2,7 @@ const { z } = require('zod');
 const { query } = require('../db');
 const { badRequest, notFound } = require('./errors');
 const { AGE_GROUP_KEYS } = require('./ageGroup');
+const { fileUrl, removeFile } = require('./music');
 
 // Puzzles (Milestone 3, contract 6.6): the rules per puzzle type, the reads and the views. Playing: services/puzzles.js.
 // Routes: src/routes/puzzles.js (app), src/routes/admin/puzzles.js (Admin Panel).
@@ -96,8 +97,102 @@ const wordSearch = {
   minSeconds: (played, rules) => played.words.length * rules.minSecondsPerWord,
 };
 
-/** The types that can be created and played so far (guess_difference and jigsaw follow in later parts). */
-const HANDLERS = { word_search: wordSearch };
+// ---------------------------------------------------------------- Guess the Difference
+
+// Two pictures: A (the original) and B (with the differences). A difference is a circle { x, y, r }: x, y = its centre
+// in 0..1 of the picture's width / height, r = its radius in 0..1 of the picture's SHORTER side (so it stays a circle on
+// a wide picture). The app never gets the circles: every tap is checked by the server (services/puzzles.js).
+const DIFFERENCES = { min: 3, max: 10 };
+const RADIUS = { min: 0.02, max: 0.2 };
+const ASPECT_TOLERANCE = 0.01;              // A and B: the same width / height ratio within 1 %
+const MAX_WRONG_TAPS = 50;                  // per session; then every tap is refused (TOO_MANY_WRONG_TAPS)
+const IMAGE_FOLDER = 'puzzles';
+const round4 = (n) => Math.round(n * 10000) / 10000;
+
+const image = z.object({
+  path: z.string().regex(/^puzzles\/[0-9a-f]{64}\.(png|jpg)$/), sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  width: z.number().int().positive(), height: z.number().int().positive(), size: z.number().int().positive(),
+  fileName: z.string().max(200).nullable().optional().transform((v) => v ?? null),
+});
+const difference = z.object({ x: z.number(), y: z.number(), r: z.number() }).transform((d) => ({ x: round4(d.x), y: round4(d.y), r: round4(d.r) }));
+/** Distances in units of the shorter side: x and y scaled by the picture's shape (picture A's, else B's, else square). */
+function scaleOf(c) {
+  const img = c.imageA || c.imageB;
+  const a = img ? img.width / img.height : 1;
+  return { sx: Math.max(a, 1), sy: Math.max(1 / a, 1) };
+}
+const distance = (s, p, q) => Math.hypot((p.x - q.x) * s.sx, (p.y - q.y) * s.sy);
+const sameShape = (a, b) => Math.abs(a.width / a.height - b.width / b.height) <= ASPECT_TOLERANCE * (a.width / a.height);
+const appImage = (img) => ({ url: fileUrl(img.path), version: img.sha256.slice(0, 16), width: img.width, height: img.height });
+
+const guessDifference = {
+  contentSchema: z.object({
+    imageA: image.nullable().default(null), imageB: image.nullable().default(null),
+    differences: z.array(difference).max(100).default([]),
+  }).superRefine((c, ctx) => {
+    const add = (path, code, message) => ctx.addIssue({ code: 'custom', path, message, params: { code } });
+    if (c.differences.length > DIFFERENCES.max) add(['differences'], 'TOO_MANY_DIFFERENCES', `Use at most ${DIFFERENCES.max} differences (now ${c.differences.length})`);
+    const s = scaleOf(c);
+    c.differences.forEach((d, i) => {
+      const n = `Difference ${i + 1}`;
+      if (!(d.x >= 0 && d.x <= 1)) add(['differences', i, 'x'], 'DIFFERENCE_OUT_OF_RANGE', `${n}: x must be between 0 and 1`);
+      if (!(d.y >= 0 && d.y <= 1)) add(['differences', i, 'y'], 'DIFFERENCE_OUT_OF_RANGE', `${n}: y must be between 0 and 1`);
+      if (!(d.r >= RADIUS.min && d.r <= RADIUS.max)) add(['differences', i, 'r'], 'DIFFERENCE_RADIUS_INVALID', `${n}: the radius must be between ${RADIUS.min} and ${RADIUS.max}`);
+      for (let j = 0; j < i; j++) {
+        if (distance(s, d, c.differences[j]) < d.r + c.differences[j].r - 1e-9) add(['differences', i], 'DIFFERENCES_OVERLAP', `${n} overlaps difference ${j + 1}`);
+      }
+    });
+  }),
+  publishProblems(c) {
+    const out = [];
+    if (!c.imageA) out.push({ field: 'content.imageA', code: 'IMAGE_MISSING', message: 'Upload picture A (the original)' });
+    if (!c.imageB) out.push({ field: 'content.imageB', code: 'IMAGE_MISSING', message: 'Upload picture B (with the differences)' });
+    if (c.imageA && c.imageB && !sameShape(c.imageA, c.imageB)) {
+      out.push({ field: 'content.imageB', code: 'IMAGE_ASPECT_MISMATCH', message: `Pictures A and B must have the same shape: A is ${c.imageA.width}×${c.imageA.height}, B is ${c.imageB.width}×${c.imageB.height}` });
+    }
+    if (c.differences.length < DIFFERENCES.min) out.push({ field: 'content.differences', code: 'NOT_ENOUGH_DIFFERENCES', message: `Mark at least ${DIFFERENCES.min} differences (now ${c.differences.length})` });
+    return out;
+  },
+  /** The images arrive by upload (PUT /admin/puzzles/:id/images/a|b): the body's imageA / imageB are ignored. */
+  fromAdmin(input, current) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+    return { ...input, imageA: current?.imageA ?? null, imageB: current?.imageB ?? null };
+  },
+  adminContent: (c) => ({ ...c, imageA: c.imageA && { ...c.imageA, ...appImage(c.imageA) }, imageB: c.imageB && { ...c.imageB, ...appImage(c.imageB) } }),
+  /** What the session keeps (the circles included). */
+  play: (c) => ({ imageA: c.imageA, imageB: c.imageB, differences: c.differences }),
+  /** What the app gets: the pictures and HOW MANY differences, never where. */
+  view: (played) => ({
+    imageA: appImage(played.imageA), imageB: appImage(played.imageB),
+    width: played.imageA.width, height: played.imageA.height, differenceCount: played.differences.length,
+  }),
+  initialProgress: () => ({ found: [], hinted: [], wrongTaps: 0 }),
+  /** The difference a tap { x, y } (0..1) is in, or -1. Circles never overlap: at most one. */
+  hitIndex(played, point) {
+    const s = scaleOf(played);
+    return played.differences.findIndex((d) => distance(s, point, d) <= d.r + 1e-9);
+  },
+  check(played, result, progress) {
+    const found = progress?.found?.length || 0;
+    if (found < played.differences.length) throw badRequest('PUZZLE_NOT_COMPLETE', 'Not every difference was found', { found, total: played.differences.length });
+  },
+  /** The server counted the hints. */
+  hintsUsed: (progress) => progress?.hinted?.length || 0,
+  minSeconds: (played, rules) => played.differences.length * rules.minSecondsPerDifference,
+};
+
+/** Removes a stored puzzle picture no puzzle, and no puzzle still being played, uses any more. */
+async function removeImageIfUnused(rel) {
+  if (!rel) return;
+  const uses = "(JSON_UNQUOTE(JSON_EXTRACT(content, '$.imageA.path')) = ? OR JSON_UNQUOTE(JSON_EXTRACT(content, '$.imageB.path')) = ?)";
+  const n = Number((await query(`SELECT (SELECT COUNT(*) FROM puzzles WHERE type = 'guess_difference' AND ${uses})
+    + (SELECT COUNT(*) FROM puzzle_sessions WHERE type = 'guess_difference' AND completed_at IS NULL AND expires_at > UTC_TIMESTAMP() AND ${uses}) AS n`,
+  [rel, rel, rel, rel]))[0].n);
+  if (!n) await removeFile(rel);
+}
+
+/** The types that can be created and played so far (jigsaw follows in a later part). */
+const HANDLERS = { word_search: wordSearch, guess_difference: guessDifference };
 const PLAYABLE = Object.keys(HANDLERS);
 
 // ---------------------------------------------------------------- rules
@@ -121,6 +216,8 @@ function parseContent(type, content) {
   }
   return r.data;
 }
+/** Content an admin sent, with what the admin cannot send kept from the stored puzzle (Guess the Difference: the pictures). */
+const fromAdmin = (type, input, current = null) => (HANDLERS[type].fromAdmin ? HANDLERS[type].fromAdmin(input ?? {}, current) : input);
 const sortAges = (list) => AGE_GROUP_KEYS.filter((k) => (list || []).includes(k));
 
 /** What still stops publishing: both titles, an age group and the type's own rules (words saved before a rule existed too). */
@@ -177,12 +274,12 @@ async function updatePuzzle(c, id, p, adminId) {
 const title = (r) => ({ en: r.title_en ?? null, gu: r.title_gu ?? null });
 const num = (v) => (v == null ? null : Number(v));
 const adminView = ({ row: r, p }) => ({
-  id: Number(r.id), type: r.type, title: title(r), status: r.status, ageGroups: p.ageGroups, sortOrder: p.sortOrder, content: p.content,
-  sample: !!r.is_sample, publishProblems: publishProblems(p),
+  id: Number(r.id), type: r.type, title: title(r), status: r.status, ageGroups: p.ageGroups, sortOrder: p.sortOrder,
+  content: HANDLERS[r.type]?.adminContent ? HANDLERS[r.type].adminContent(p.content) : p.content, sample: !!r.is_sample, publishProblems: publishProblems(p),
   createdBy: num(r.created_by), createdAt: r.created_at, updatedBy: num(r.updated_by), updatedAt: r.updated_at,
 });
 
 module.exports = {
-  TYPES, COMING_SOON, STATUSES, HANDLERS, PLAYABLE, WORDS, LETTERS, lettersOf, wordKey, createSchema, patchSchema, parseContent, sortAges,
+  TYPES, COMING_SOON, STATUSES, HANDLERS, PLAYABLE, WORDS, LETTERS, DIFFERENCES, RADIUS, MAX_WRONG_TAPS, IMAGE_FOLDER, fromAdmin, removeImageIfUnused, lettersOf, wordKey, createSchema, patchSchema, parseContent, sortAges,
   assertPublishable, fromJson, hydrate, loadPuzzle, insertPuzzle, updatePuzzle, title, adminView,
 };
