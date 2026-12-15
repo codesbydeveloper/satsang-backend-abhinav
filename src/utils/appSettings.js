@@ -21,9 +21,31 @@ const QUIZ_SETTINGS = {
 const PUZZLE_SETTINGS = {
   puzzle_min_seconds_per_word: { default: 3, min: 0, max: 60 },
   puzzle_min_seconds_per_difference: { default: 4, min: 0, max: 60 },   // Guess the Difference
+  puzzle_min_seconds_per_piece: { default: 2, min: 0, max: 60 },        // Jigsaw
   puzzle_rewards_per_day: { default: 1, min: 1, max: 100 },
   puzzle_featured_bonus: { default: 10, min: 0, max: 10000 },
 };
+
+/**
+ * Jigsaw (puzzleRules.jigsawPieces / jigsawRotation): pieces and rotation (0 / 1) per age group, one setting each:
+ * puzzle_jigsaw_pieces_<slug>, puzzle_jigsaw_rotation_<slug>. Defaults TO BE CONFIRMED BY LOYADHAM.
+ */
+const JIGSAW_AGES = {
+  Shishu: { slug: 'shishu', pieces: 9, rotation: 0 },
+  'Bals/Balikas A': { slug: 'bals_a', pieces: 12, rotation: 0 },
+  'Bals/Balikas B': { slug: 'bals_b', pieces: 16, rotation: 0 },
+  'Bals/Balikas C': { slug: 'bals_c', pieces: 25, rotation: 1 },
+  'Kishors/Kishoris': { slug: 'kishor', pieces: 36, rotation: 1 },
+  'Yuvak/Yuvatis A': { slug: 'yuvak_a', pieces: 49, rotation: 1 },
+  'Yuvaks/Yuvatis B': { slug: 'yuvak_b', pieces: 49, rotation: 1 },
+  Vadil: { slug: 'vadil', pieces: 25, rotation: 1 },
+};
+const jigsawPiecesKey = (ageGroup) => `puzzle_jigsaw_pieces_${JIGSAW_AGES[ageGroup].slug}`;
+const jigsawRotationKey = (ageGroup) => `puzzle_jigsaw_rotation_${JIGSAW_AGES[ageGroup].slug}`;
+for (const [ageGroup, d] of Object.entries(JIGSAW_AGES)) {
+  PUZZLE_SETTINGS[jigsawPiecesKey(ageGroup)] = { default: d.pieces, min: 4, max: 100 };
+  PUZZLE_SETTINGS[jigsawRotationKey(ageGroup)] = { default: d.rotation, min: 0, max: 1 };
+}
 
 const toValue = (def, raw) => {
   if (raw === null || raw === undefined) return def.nullable ? null : def.default;
@@ -63,4 +85,4 @@ async function writeText(key, value, adminId) {
     [key, value, adminId]);
 }
 
-module.exports = { REFERRAL_SETTINGS, QUIZ_SETTINGS, PUZZLE_SETTINGS, readSettings, writeSettings, readText, writeText };
+module.exports = { REFERRAL_SETTINGS, QUIZ_SETTINGS, PUZZLE_SETTINGS, jigsawPiecesKey, jigsawRotationKey, readSettings, writeSettings, readText, writeText };

@@ -247,15 +247,19 @@ test('Featured bonus: today only, once per profile and day', async () => {
   assert.deepEqual([(await play(sibling, a)).featuredBonus], [0]);
 });
 
+const JIGSAW_RULES = {
+  jigsawPieces: { Shishu: 9, 'Bals/Balikas A': 12, 'Bals/Balikas B': 16, 'Bals/Balikas C': 25, 'Kishors/Kishoris': 36, 'Yuvak/Yuvatis A': 49, 'Yuvaks/Yuvatis B': 49, Vadil: 25 },
+  jigsawRotation: { Shishu: false, 'Bals/Balikas A': false, 'Bals/Balikas B': false, 'Bals/Balikas C': true, 'Kishors/Kishoris': true, 'Yuvak/Yuvatis A': true, 'Yuvaks/Yuvatis B': true, Vadil: true },
+};
 test('puzzle rules in the Sparks config: defaults, change (audited), validation, effect', async () => {
   const A = bearer((await h.adminLogin(await h.makeAdmin('boss@example.org'))).token);
   const URL = '/api/v1/admin/sparks/config';
   const put = (b) => api().put(URL).set(A).send(b);
-  assert.deepEqual((await api().get(URL).set(A)).body.puzzleRules, { minSecondsPerWord: 3, minSecondsPerDifference: 4, rewardsPerPuzzlePerDay: 1, featuredBonus: 10 });
+  assert.deepEqual((await api().get(URL).set(A)).body.puzzleRules, { minSecondsPerWord: 3, minSecondsPerDifference: 4, minSecondsPerPiece: 2, rewardsPerPuzzlePerDay: 1, featuredBonus: 10, ...JIGSAW_RULES });
   for (const bad of [{ puzzleRules: {} }, { puzzleRules: { minSecondsPerWord: -1 } }, { puzzleRules: { rewardsPerPuzzlePerDay: 0 } }, { puzzleRules: { featuredBonus: 1.5 } }, { puzzleRules: { minSecondsPerDifference: 61 } }]) assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
   const r = await put({ puzzleRules: { minSecondsPerWord: 0, rewardsPerPuzzlePerDay: 2, featuredBonus: 7 } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual(r.body.puzzleRules, { minSecondsPerWord: 0, minSecondsPerDifference: 4, rewardsPerPuzzlePerDay: 2, featuredBonus: 7 });
+  assert.deepEqual(r.body.puzzleRules, { minSecondsPerWord: 0, minSecondsPerDifference: 4, minSecondsPerPiece: 2, rewardsPerPuzzlePerDay: 2, featuredBonus: 7, ...JIGSAW_RULES });
   assert.deepEqual(r.body.quizRules, { minScorePercent: 50, rewardsPerGroupPerDay: 1 });
   const log = P.fromJson((await h.query("SELECT details FROM audit_log WHERE action = 'sparks.config_changed'"))[0].details);
   assert.equal(log.puzzleRules.length, 3);
@@ -417,10 +421,10 @@ test('admin: the Featured puzzle of a day', async () => {
   assert.equal((await h.query("SELECT COUNT(*) AS n FROM audit_log WHERE action IN ('puzzle.featured_set', 'puzzle.featured_cleared')"))[0].n, 4);
 });
 
-test('sample seed: 5 Word Search + 5 Guess the Difference puzzles, published, safe to run again, removable', async () => {
+test('sample seed: 5 Word Search + 5 Guess the Difference + 5 Jigsaw puzzles, published, safe to run again, removable', async () => {
   const { seedSamples, removeSamples } = require('../src/utils/puzzleSamples');
-  assert.deepEqual(await seedSamples(), { created: 10, skipped: 0 });
-  assert.deepEqual(await seedSamples(), { created: 0, skipped: 10 });
+  assert.deepEqual(await seedSamples(), { created: 15, skipped: 0 });
+  assert.deepEqual(await seedSamples(), { created: 0, skipped: 15 });
   for (const { p } of await P.hydrate(await h.query("SELECT * FROM puzzles WHERE type = 'word_search'"))) {
     assert.doesNotThrow(() => { P.parseContent(p.type, p.content); P.assertPublishable(p); }, p.titleEn);
     assert.ok(p.content.wordsEn.length >= 5 && p.content.wordsGu.length >= 5, p.titleEn);
@@ -430,7 +434,7 @@ test('sample seed: 5 Word Search + 5 Guess the Difference puzzles, published, sa
   const items = (await list(kid)).body.types[0].puzzles;
   assert.equal(items.length, 6);
   assert.equal(items.filter((p) => p.title.en.startsWith('[Sample]')).length, 5);
-  assert.deepEqual(await removeSamples(), { removed: 10 });
+  assert.deepEqual(await removeSamples(), { removed: 15 });
   assert.deepEqual((await list(kid)).body.types[0].puzzles.map((p) => p.id), [own]);
 });
 

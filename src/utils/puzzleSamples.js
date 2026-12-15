@@ -2,9 +2,10 @@ const { query, tx } = require('../db');
 const { AGE_GROUP_KEYS } = require('./ageGroup');
 const P = require('./puzzles');
 const { buildSamples: buildDifferenceSamples } = require('./puzzleDifferenceSamples');
+const { buildSamples: buildJigsawSamples } = require('./puzzleJigsawSamples');
 
-// 5 sample Word Search puzzles (English + Gujarati words) and 5 sample Guess the Difference puzzles (pictures drawn in
-// code: src/utils/puzzleDifferenceSamples.js) so the app has something to play before Loyadham's puzzles arrive.
+// 5 sample Word Search puzzles (English + Gujarati words), 5 sample Guess the Difference puzzles and 5 sample Jigsaws
+// (pictures drawn in code: src/utils/puzzleDifferenceSamples.js, puzzleJigsawSamples.js) so the app has something to play before Loyadham's puzzles arrive.
 // CLEARLY PLACEHOLDER: is_sample = 1 and "[Sample]" / "[નમૂનો]" in the title. Published, for every age group.
 
 // [title en, title gu, [[word en, word gu, hint en, hint gu], …]]
@@ -34,7 +35,7 @@ async function addSample(p) {
   await tx((c) => P.insertPuzzle(c, p, { status: 'published', sample: true }));
 }
 
-/** Adds the samples that are not there yet. Returns { created, skipped } (both types together). */
+/** Adds the samples that are not there yet. Returns { created, skipped } (every type together). */
 async function seedSamples() {
   let created = 0;
   let skipped = 0;
@@ -46,23 +47,22 @@ async function seedSamples() {
     await addSample(p);
     created++;
   }
-  for (const s of await buildDifferenceSamples()) {
-    const titleEn = `[Sample] ${s.titleEn}`;
-    if (await exists('guess_difference', titleEn)) { skipped++; continue; }
-    await addSample({ type: 'guess_difference', titleEn, titleGu: `[નમૂનો] ${s.titleGu}`, ageGroups: AGE_GROUP_KEYS, content: P.parseContent('guess_difference', s.content) });
-    created++;
+  for (const [type, build] of [['guess_difference', buildDifferenceSamples], ['jigsaw', buildJigsawSamples]]) {
+    for (const s of await build()) {
+      const titleEn = `[Sample] ${s.titleEn}`;
+      if (await exists(type, titleEn)) { skipped++; continue; }
+      await addSample({ type, titleEn, titleGu: `[નમૂનો] ${s.titleGu}`, ageGroups: AGE_GROUP_KEYS, content: P.parseContent(type, s.content) });
+      created++;
+    }
   }
   return { created, skipped };
 }
 
 /** Deletes every sample puzzle (and the sample pictures no other puzzle uses). */
 async function removeSamples() {
-  const rows = await query("SELECT content FROM puzzles WHERE is_sample = 1 AND type = 'guess_difference'");
+  const rows = await query("SELECT content FROM puzzles WHERE is_sample = 1");
   const removed = (await query('DELETE FROM puzzles WHERE is_sample = 1')).affectedRows;
-  for (const r of rows) {
-    const c = P.fromJson(r.content);
-    for (const side of ['imageA', 'imageB']) await P.removeImageIfUnused(c?.[side]?.path);
-  }
+  for (const rel of rows.flatMap((r) => P.imagePaths(P.fromJson(r.content)))) await P.removeImageIfUnused(rel);
   return { removed };
 }
 

@@ -1,4 +1,4 @@
-# Puzzles: Word Search and Guess the Difference (Milestone 3, contract 6.6)
+# Puzzles: Word Search, Guess the Difference and Jigsaw (Milestone 3, contract 6.6)
 
 Setup: `npm run migrate` (migration 032), then `npm run seed:puzzles-sample` (5 sample puzzles; `-- --remove` deletes them).
 
@@ -52,6 +52,46 @@ is found; it does not find it). Errors: 409 `TOO_MANY_WRONG_TAPS` after 50 misse
 `ALL_DIFFERENCES_FOUND` (hint), 409 `PUZZLE_SESSION_EXPIRED` / `PUZZLE_ALREADY_COMPLETED`, 404 `PUZZLE_SESSION_NOT_FOUND`,
 400 `PUZZLE_TYPE_MISMATCH` (a Word Search session), complete: 400 `PUZZLE_NOT_COMPLETE` / `PUZZLE_TOO_FAST`. Taps: 120 a
 minute per session.
+
+## App: Jigsaw (puzzles part 3)
+
+Setup: `npm run migrate` (migration 039), then `npm run seed:puzzles-sample` (adds 5 [Sample] Jigsaws). Replace `CHILD_TOKEN`,
+`ADMIN_TOKEN`, `PUZZLE_ID` and `SESSION_ID`.
+
+```bash
+curl -X GET 'http://localhost:3000/api/v1/puzzles' -H 'Authorization: Bearer CHILD_TOKEN'
+
+curl -X POST 'http://localhost:3000/api/v1/puzzles/PUZZLE_ID/start' -H 'Authorization: Bearer CHILD_TOKEN'
+
+# moves: at least pieces - 1. Wait at least 2 seconds per piece after the start (49 pieces: 98 s)
+curl -X POST 'http://localhost:3000/api/v1/puzzle-sessions/SESSION_ID/complete' -H 'Authorization: Bearer CHILD_TOKEN' -H 'Content-Type: application/json' -d '{"durationSeconds":120,"hintsUsed":1,"moves":60}'
+```
+
+`content` of the start (the app cuts the pieces and checks the board; hints and pause are in the app):
+
+```json
+{ "image": { "url": "http://localhost:3000/media/puzzles/….png", "version": "…", "width": 1200, "height": 1200 },
+  "width": 1200, "height": 1200, "rows": 3, "cols": 4, "pieces": 12, "rotation": false }
+```
+
+Errors of complete (the session stays open): 400 `PUZZLE_TOO_FAST` (`details.minSeconds`), 400 `TOO_FEW_MOVES`
+(`details.minMoves`), 400 `VALIDATION_ERROR` (no `moves`). A Jigsaw may have no title (`en` and `gu` both null).
+
+### Admin: Jigsaw
+
+```bash
+# titles are optional; the picture is uploaded afterwards
+curl -X POST 'http://localhost:3000/api/v1/admin/puzzles' -H 'Authorization: Bearer ADMIN_TOKEN' -H 'Content-Type: application/json' -d '{"type":"jigsaw","titleEn":"Krishna and the Cows","titleGu":"કૃષ્ણ અને ગાયો","ageGroups":["Shishu","Bals/Balikas A","Bals/Balikas B"]}'
+
+# PNG or JPEG, at most 5 MB and 4096 px a side (in Postman choose the file in Body > form-data > file)
+curl -X PUT 'http://localhost:3000/api/v1/admin/puzzles/PUZZLE_ID/image' -H 'Authorization: Bearer ADMIN_TOKEN' -F 'file=@picture.png'
+
+# drafts only
+curl -X DELETE 'http://localhost:3000/api/v1/admin/puzzles/PUZZLE_ID/image' -H 'Authorization: Bearer ADMIN_TOKEN'
+
+# Full Admin: only the fields and age groups sent change. Pieces: 4, 6, 9, 12, 16, 20, 25, 30, 36, 42, 49, 56, 64, 72, 81, 90 or 100
+curl -X PUT 'http://localhost:3000/api/v1/admin/sparks/config' -H 'Authorization: Bearer ADMIN_TOKEN' -H 'Content-Type: application/json' -d '{"puzzleRules":{"minSecondsPerPiece":2,"jigsawPieces":{"Shishu":9,"Vadil":25},"jigsawRotation":{"Bals/Balikas C":true}}}'
+```
 
 ## Admin: puzzles
 

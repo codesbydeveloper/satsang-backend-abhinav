@@ -181,18 +181,59 @@ const guessDifference = {
   minSeconds: (played, rules) => played.differences.length * rules.minSecondsPerDifference,
 };
 
+// ---------------------------------------------------------------- Jigsaw
+
+// One picture. The app cuts it into rows × cols pieces (by age group, puzzleRules) and checks the board itself; the
+// server checks the time and the number of moves.
+/** The piece counts that make a grid of nearly square shape (n × n or n × (n + 1)): 4 (2 × 2) … 100 (10 × 10). */
+const JIGSAW_PIECES = [2, 3, 4, 5, 6, 7, 8, 9, 10].flatMap((n) => (n < 10 ? [n * n, n * (n + 1)] : [n * n]));
+/** 12 → { rows: 3, cols: 4 }. */
+function gridOf(pieces) {
+  const rows = Math.floor(Math.sqrt(pieces));
+  return { rows, cols: pieces / rows };
+}
+
+const jigsaw = {
+  titleOptional: true,
+  contentSchema: z.object({ image: image.nullable().default(null) }),
+  publishProblems: (c) => (c.image ? [] : [{ field: 'content.image', code: 'IMAGE_MISSING', message: 'Upload the picture' }]),
+  /** The picture arrives by upload (PUT /admin/puzzles/:id/image): the body's image is ignored. */
+  fromAdmin(input, current) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+    return { image: current?.image ?? null };
+  },
+  adminContent: (c) => ({ image: c.image && { ...c.image, ...appImage(c.image) } }),
+  /** What the session keeps: the grid of the age group as it is now (a later rules change does not touch it). */
+  play: (c, language, { ageGroup, rules }) => ({ image: c.image, ...gridOf(rules.jigsawPieces[ageGroup]), rotation: rules.jigsawRotation[ageGroup] }),
+  view: ({ image: img, rows, cols, rotation }) => ({ image: appImage(img), width: img.width, height: img.height, rows, cols, pieces: rows * cols, rotation }),
+  check(played, result) {
+    if (result.moves === undefined) throw badRequest('VALIDATION_ERROR', 'Some fields are invalid', [{ field: 'moves', message: 'Send the number of moves' }]);
+    const minMoves = played.rows * played.cols - 1;
+    if (result.moves < minMoves) throw badRequest('TOO_FEW_MOVES', 'This puzzle cannot be completed with so few moves', { minMoves });
+  },
+  minSeconds: (played, rules) => played.rows * played.cols * rules.minSecondsPerPiece,
+};
+
+// ---------------------------------------------------------------- pictures
+
+/** The content keys that hold a picture (every type). */
+const IMAGE_KEYS = ['imageA', 'imageB', 'image'];
+/** The stored pictures of a puzzle's content. */
+const imagePaths = (content) => IMAGE_KEYS.map((k) => content?.[k]?.path).filter(Boolean);
+
 /** Removes a stored puzzle picture no puzzle, and no puzzle still being played, uses any more. */
 async function removeImageIfUnused(rel) {
   if (!rel) return;
-  const uses = "(JSON_UNQUOTE(JSON_EXTRACT(content, '$.imageA.path')) = ? OR JSON_UNQUOTE(JSON_EXTRACT(content, '$.imageB.path')) = ?)";
-  const n = Number((await query(`SELECT (SELECT COUNT(*) FROM puzzles WHERE type = 'guess_difference' AND ${uses})
-    + (SELECT COUNT(*) FROM puzzle_sessions WHERE type = 'guess_difference' AND completed_at IS NULL AND expires_at > UTC_TIMESTAMP() AND ${uses}) AS n`,
-  [rel, rel, rel, rel]))[0].n);
+  // every type with pictures: the same file (same sha256) can be in a Guess the Difference and in a Jigsaw
+  const uses = `type IN ('guess_difference', 'jigsaw') AND (${IMAGE_KEYS.map((k) => `JSON_UNQUOTE(JSON_EXTRACT(content, '$.${k}.path')) = ?`).join(' OR ')})`;
+  const params = IMAGE_KEYS.map(() => rel);
+  const n = Number((await query(`SELECT (SELECT COUNT(*) FROM puzzles WHERE ${uses})
+    + (SELECT COUNT(*) FROM puzzle_sessions WHERE completed_at IS NULL AND expires_at > UTC_TIMESTAMP() AND ${uses}) AS n`,
+  [...params, ...params]))[0].n);
   if (!n) await removeFile(rel);
 }
 
-/** The types that can be created and played so far (jigsaw follows in a later part). */
-const HANDLERS = { word_search: wordSearch, guess_difference: guessDifference };
+const HANDLERS = { word_search: wordSearch, guess_difference: guessDifference, jigsaw };
 const PLAYABLE = Object.keys(HANDLERS);
 
 // ---------------------------------------------------------------- rules
@@ -202,8 +243,10 @@ const fields = {
   ageGroups: z.array(z.enum(AGE_GROUP_KEYS)).max(AGE_GROUP_KEYS.length).optional(),
   sortOrder: z.number().int().min(0).max(10000).optional(), content: z.unknown().optional(),
 };
+/** A Jigsaw may have no title; the other types need one to save and both to publish. */
+const hasTitle = (p) => !!(HANDLERS[p.type].titleOptional || p.titleEn || p.titleGu);
 const createSchema = z.object({ type: z.enum(PLAYABLE), ...fields })
-  .refine((b) => b.titleEn || b.titleGu, { path: ['titleEn'], message: 'Write the title (English or Gujarati)' });
+  .refine(hasTitle, { path: ['titleEn'], message: 'Write the title (English or Gujarati)' });
 const patchSchema = z.object(fields).strict().refine((b) => Object.keys(b).length > 0, 'Send at least one field');
 
 const contentProblems = (error) => error.issues.map((i) => ({ field: ['content', ...i.path].join('.'), code: i.params?.code || 'VALIDATION_ERROR', message: i.message }));
@@ -220,11 +263,12 @@ function parseContent(type, content) {
 const fromAdmin = (type, input, current = null) => (HANDLERS[type].fromAdmin ? HANDLERS[type].fromAdmin(input ?? {}, current) : input);
 const sortAges = (list) => AGE_GROUP_KEYS.filter((k) => (list || []).includes(k));
 
-/** What still stops publishing: both titles, an age group and the type's own rules (words saved before a rule existed too). */
+/** What still stops publishing: both titles (not a Jigsaw), an age group and the type's own rules (words saved before a rule existed too). */
 function publishProblems(p) {
   const out = [];
-  if (!p.titleEn) out.push({ field: 'titleEn', code: 'TITLE_MISSING', message: 'Add the English title' });
-  if (!p.titleGu) out.push({ field: 'titleGu', code: 'TITLE_MISSING', message: 'Add the Gujarati title' });
+  const needsTitle = !HANDLERS[p.type].titleOptional;
+  if (needsTitle && !p.titleEn) out.push({ field: 'titleEn', code: 'TITLE_MISSING', message: 'Add the English title' });
+  if (needsTitle && !p.titleGu) out.push({ field: 'titleGu', code: 'TITLE_MISSING', message: 'Add the Gujarati title' });
   if (!p.ageGroups.length) out.push({ field: 'ageGroups', code: 'AGE_GROUP_MISSING', message: 'Choose at least 1 age group' });
   const r = HANDLERS[p.type].contentSchema.safeParse(p.content);
   return [...out, ...(r.success ? [] : contentProblems(r.error)), ...HANDLERS[p.type].publishProblems(p.content)];
@@ -280,6 +324,6 @@ const adminView = ({ row: r, p }) => ({
 });
 
 module.exports = {
-  TYPES, COMING_SOON, STATUSES, HANDLERS, PLAYABLE, WORDS, LETTERS, DIFFERENCES, RADIUS, MAX_WRONG_TAPS, IMAGE_FOLDER, fromAdmin, removeImageIfUnused, lettersOf, wordKey, createSchema, patchSchema, parseContent, sortAges,
+  TYPES, COMING_SOON, STATUSES, HANDLERS, PLAYABLE, WORDS, LETTERS, DIFFERENCES, RADIUS, MAX_WRONG_TAPS, IMAGE_FOLDER, JIGSAW_PIECES, gridOf, imagePaths, hasTitle, fromAdmin, removeImageIfUnused, lettersOf, wordKey, createSchema, patchSchema, parseContent, sortAges,
   assertPublishable, fromJson, hydrate, loadPuzzle, insertPuzzle, updatePuzzle, title, adminView,
 };

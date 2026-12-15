@@ -7,7 +7,8 @@ const { AGE_GROUP_KEYS } = require('../../utils/ageGroup');
 const sparks = require('../../services/sparks');
 const quizzes = require('../../services/quizzes');
 const puzzles = require('../../services/puzzles');
-const { QUIZ_SETTINGS, PUZZLE_SETTINGS, writeSettings } = require('../../utils/appSettings');
+const { JIGSAW_PIECES } = require('../../utils/puzzles');
+const { QUIZ_SETTINGS, PUZZLE_SETTINGS, jigsawPiecesKey, jigsawRotationKey, writeSettings } = require('../../utils/appSettings');
 
 // Sparks reward config (Milestone 2, contract 8.1): Sparks per activity AND per age group, changed here without an
 // app release. Full Admin only. Seeded values are defaults to be confirmed by Loyadham (isDefault: true).
@@ -15,7 +16,8 @@ const router = express.Router();
 router.use(requireAdmin, requireRole('full_admin'));
 
 // + quizRules: when a quiz earns its Sparks (minimum score, rewards per quiz group per day).
-// + puzzleRules: when a puzzle does (fastest believable time, rewards per puzzle per day) and the Featured bonus.
+// + puzzleRules: when a puzzle does (fastest believable time, rewards per puzzle per day), the Featured bonus, and the
+//   Jigsaw pieces and rotation per age group.
 const configView = async () => ({ ...(await sparks.getRewardConfig()), quizRules: await quizzes.getRules(), puzzleRules: await puzzles.getRules() });
 
 router.get('/config', async (_req, res) => {
@@ -24,6 +26,8 @@ router.get('/config', async (_req, res) => {
 
 // Partial update: only the rows sent change. Audited "sparks.config_changed" with each change (from → to).
 const rule = (d) => z.number().int().min(d.min).max(d.max).optional();
+const perAge = (value) => z.partialRecord(z.enum(AGE_GROUP_KEYS), value).refine((r) => Object.keys(r).length > 0, 'Send at least one age group').optional();
+const pieces = z.number().refine((n) => JIGSAW_PIECES.includes(n), `Use one of these piece counts: ${JIGSAW_PIECES.join(', ')}`);
 const putSchema = z.object({
   rewards: z.array(z.object({
     activity: z.enum(sparks.REWARD_ACTIVITIES),
@@ -38,8 +42,11 @@ const putSchema = z.object({
   puzzleRules: z.object({
     minSecondsPerWord: rule(PUZZLE_SETTINGS.puzzle_min_seconds_per_word),
     minSecondsPerDifference: rule(PUZZLE_SETTINGS.puzzle_min_seconds_per_difference),
+    minSecondsPerPiece: rule(PUZZLE_SETTINGS.puzzle_min_seconds_per_piece),
     rewardsPerPuzzlePerDay: rule(PUZZLE_SETTINGS.puzzle_rewards_per_day),
     featuredBonus: rule(PUZZLE_SETTINGS.puzzle_featured_bonus),
+    jigsawPieces: perAge(pieces),
+    jigsawRotation: perAge(z.boolean()),
   }).refine((r) => Object.keys(r).length > 0, 'Send at least one rule').optional(),
 }).refine((b) => b.rewards || b.quizRules || b.puzzleRules, 'Send rewards, quizRules or puzzleRules');
 router.put('/config', validate(putSchema), async (req, res) => {
@@ -55,10 +62,16 @@ router.put('/config', validate(putSchema), async (req, res) => {
   const puzzleValues = {};
   if (puzzleRules.minSecondsPerWord !== undefined) puzzleValues.puzzle_min_seconds_per_word = puzzleRules.minSecondsPerWord;
   if (puzzleRules.minSecondsPerDifference !== undefined) puzzleValues.puzzle_min_seconds_per_difference = puzzleRules.minSecondsPerDifference;
+  if (puzzleRules.minSecondsPerPiece !== undefined) puzzleValues.puzzle_min_seconds_per_piece = puzzleRules.minSecondsPerPiece;
   if (puzzleRules.rewardsPerPuzzlePerDay !== undefined) puzzleValues.puzzle_rewards_per_day = puzzleRules.rewardsPerPuzzlePerDay;
   if (puzzleRules.featuredBonus !== undefined) puzzleValues.puzzle_featured_bonus = puzzleRules.featuredBonus;
+  for (const [g, n] of Object.entries(puzzleRules.jigsawPieces || {})) puzzleValues[jigsawPiecesKey(g)] = n;
+  for (const [g, on] of Object.entries(puzzleRules.jigsawRotation || {})) puzzleValues[jigsawRotationKey(g)] = on ? 1 : 0;
   await writeSettings(puzzleValues, req.admin.id, PUZZLE_SETTINGS);
-  const puzzleRulesChanged = Object.keys(puzzleRules).filter((k) => puzzleRules[k] !== puzzlesBefore[k]).map((k) => ({ rule: k, from: puzzlesBefore[k], to: puzzleRules[k] }));
+  // a rule per age group: one entry per age group that changed, with its ageGroup
+  const puzzleRulesChanged = Object.entries(puzzleRules).flatMap(([k, to]) => (typeof to === 'object'
+    ? Object.entries(to).map(([ageGroup, v]) => ({ rule: k, ageGroup, from: puzzlesBefore[k][ageGroup], to: v }))
+    : [{ rule: k, from: puzzlesBefore[k], to }])).filter((c) => c.from !== c.to);
   if (changed.length || quizRulesChanged.length || puzzleRulesChanged.length) {
     await audit(req, 'sparks.config_changed', { entityType: 'sparks_reward_config',
       details: { ...(changed.length ? { changes: changed } : {}), ...(quizRulesChanged.length ? { quizRules: quizRulesChanged } : {}),

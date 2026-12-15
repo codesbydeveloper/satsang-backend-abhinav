@@ -3,7 +3,8 @@ const { query, tx } = require('../db');
 const { ApiError, badRequest, conflict, notFound } = require('../utils/errors');
 const { toSql, addMinutes, fromSql, etDate } = require('../utils/time');
 const { effectiveAgeGroup } = require('../utils/profiles');
-const { readSettings, PUZZLE_SETTINGS } = require('../utils/appSettings');
+const { AGE_GROUP_KEYS } = require('../utils/ageGroup');
+const { readSettings, PUZZLE_SETTINGS, jigsawPiecesKey, jigsawRotationKey } = require('../utils/appSettings');
 const P = require('../utils/puzzles');
 const sparks = require('./sparks');
 
@@ -15,8 +16,11 @@ const sparks = require('./sparks');
  */
 const SESSION_MINUTES = 30;
 
+const perAge = (value) => Object.fromEntries(AGE_GROUP_KEYS.map((g) => [g, value(g)]));
 const rulesView = (s) => ({
-  minSecondsPerWord: s.puzzle_min_seconds_per_word, minSecondsPerDifference: s.puzzle_min_seconds_per_difference, rewardsPerPuzzlePerDay: s.puzzle_rewards_per_day, featuredBonus: s.puzzle_featured_bonus });
+  minSecondsPerWord: s.puzzle_min_seconds_per_word, minSecondsPerDifference: s.puzzle_min_seconds_per_difference, minSecondsPerPiece: s.puzzle_min_seconds_per_piece,
+  rewardsPerPuzzlePerDay: s.puzzle_rewards_per_day, featuredBonus: s.puzzle_featured_bonus,
+  jigsawPieces: perAge((g) => s[jigsawPiecesKey(g)]), jigsawRotation: perAge((g) => s[jigsawRotationKey(g)] === 1) });
 const getRules = async (c) => rulesView(await readSettings(PUZZLE_SETTINGS, c));
 
 /** Published, playable and for an age group. Params: [PLAYABLE, ageGroup]. */
@@ -50,10 +54,11 @@ async function list(profile, now = new Date()) {
 }
 
 async function start(profile, puzzleId, now = new Date()) {
-  const row = (await query(`SELECT p.* ${USABLE} AND p.id = ?`, [P.PLAYABLE, effectiveAgeGroup(profile), puzzleId]))[0];
+  const ageGroup = effectiveAgeGroup(profile);
+  const row = (await query(`SELECT p.* ${USABLE} AND p.id = ?`, [P.PLAYABLE, ageGroup, puzzleId]))[0];
   if (!row) throw notFound('PUZZLE_NOT_FOUND', 'This puzzle is not available');
   const handler = P.HANDLERS[row.type];
-  const content = handler.play(P.fromJson(row.content), profile.content_language);
+  const content = handler.play(P.fromJson(row.content), profile.content_language, { ageGroup, rules: await getRules() });
   const progress = handler.initialProgress ? handler.initialProgress() : null;
   const id = crypto.randomUUID();
   const expires = addMinutes(now, SESSION_MINUTES);
@@ -132,7 +137,7 @@ async function hint(profileId, sessionId, now = new Date()) {
 }
 
 /**
- * result: { durationSeconds, hintsUsed, foundWords (Word Search) }. Guess the Difference: every difference must have been
+ * result: { durationSeconds, hintsUsed, foundWords (Word Search), moves (Jigsaw: the board itself is checked by the app) }. Guess the Difference: every difference must have been
  * found by taps, and hintsUsed is the server's count. A refused result leaves the session open.
  */
 async function complete(profileId, sessionId, result, now = new Date()) {
@@ -172,8 +177,8 @@ async function complete(profileId, sessionId, result, now = new Date()) {
       await sparks.credit({ profileId, amount: earned, type: 'puzzle', transactionId: `puzzle-${s.id}`, reference: `puzzle:${s.puzzle_id}`,
         note: featuredBonus ? `Includes Featured bonus ${featuredBonus}` : null }, c);
     }
-    await c.query('UPDATE puzzle_sessions SET completed_at = ?, puzzle_day = ?, duration_seconds = ?, hints_used = ?, rewarded = ?, sparks_earned = ?, featured_bonus = ? WHERE id = ?',
-      [toSql(now), day, result.durationSeconds, hintsUsed, earned ? 1 : 0, earned, featuredBonus, s.id]);
+    await c.query('UPDATE puzzle_sessions SET completed_at = ?, puzzle_day = ?, duration_seconds = ?, hints_used = ?, moves = ?, rewarded = ?, sparks_earned = ?, featured_bonus = ? WHERE id = ?',
+      [toSql(now), day, result.durationSeconds, hintsUsed, s.type === 'jigsaw' ? result.moves : null, earned ? 1 : 0, earned, featuredBonus, s.id]);
     return {
       sessionId: s.id, puzzleId: s.puzzle_id == null ? null : Number(s.puzzle_id),
       sparksEarned: earned, featuredBonus, reason, balance: await sparks.getBalance(profileId, c),

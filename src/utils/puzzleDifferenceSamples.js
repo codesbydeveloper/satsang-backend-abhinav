@@ -141,11 +141,11 @@ function sceneParts([, , bg, items, diffs]) {
   return { svgA: svg(bg, items), svgB: svg(bg, [...b.filter((_, i) => !removed.has(i)), ...added]), differences };
 }
 
-async function storePng(svgBuffer, fileName) {
+async function storePng(svgBuffer, fileName, { width = W, height = H } = {}) {
   const buffer = await sharp(svgBuffer).png({ compressionLevel: 9 }).toBuffer();
   const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
   const path = await storeFile(P.IMAGE_FOLDER, { ext: 'png', sha256, buffer });
-  return { path, sha256, width: W, height: H, size: buffer.length, fileName };
+  return { path, sha256, width, height, size: buffer.length, fileName };
 }
 
 /** The content of each sample (pictures stored in MEDIA_DIR/puzzles): [{ titleEn, titleGu, content }]. */
@@ -162,4 +162,4 @@ async function buildSamples() {
   return out;
 }
 
-module.exports = { SCENES, W, H, sceneParts, buildSamples };
+module.exports = { SCENES, W, H, sceneParts, storePng, buildSamples };

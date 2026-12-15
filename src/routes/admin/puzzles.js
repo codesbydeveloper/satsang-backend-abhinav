@@ -107,7 +107,7 @@ router.patch('/:id', validate(idParam, 'params'), validate(P.patchSchema), async
     const next = { ...cur.p, ...b };
     next.content = P.parseContent(cur.p.type, b.content === undefined ? cur.p.content : P.fromAdmin(cur.p.type, b.content, cur.p.content));   // every save: stored content too
     if (b.ageGroups) next.ageGroups = P.sortAges(b.ageGroups);
-    if (!next.titleEn && !next.titleGu) throw badRequest('VALIDATION_ERROR', 'Some fields are invalid', [{ field: 'titleEn', message: 'Write the title (English or Gujarati)' }]);
+    if (!P.hasTitle(next)) throw badRequest('VALIDATION_ERROR', 'Some fields are invalid', [{ field: 'titleEn', message: 'Write the title (English or Gujarati)' }]);
     if (cur.row.status === 'published') P.assertPublishable(next);
     await P.updatePuzzle(c, id, next, req.admin.id);
     return { before: cur.p, after: (await P.loadPuzzle(id, c.query)).p };
@@ -143,25 +143,25 @@ router.delete('/:id', validate(idParam, 'params'), async (req, res) => {
     await c.query('DELETE FROM puzzles WHERE id = ?', [id]);
     return cur.row;
   });
-  const content = P.fromJson(row.content);
-  for (const side of ['imageA', 'imageB']) await P.removeImageIfUnused(content?.[side]?.path);
+  for (const rel of P.imagePaths(P.fromJson(row.content))) await P.removeImageIfUnused(rel);
   await audit(req, 'puzzle.deleted', { entityType: 'puzzle', entityId: id, details: { type: row.type, titleEn: row.title_en, titleGu: row.title_gu } });
   res.json({ deleted: true, id });
 });
 
-// ---------------------------------------------------------------- Guess the Difference pictures
+// ---------------------------------------------------------------- pictures
 
-// PUT: multipart/form-data, the PNG or JPEG in the field "file" (≤ 5 MB, ≤ 4096 px a side). side a = the original,
-// b = with the differences. A published puzzle must stay publishable (A and B the same shape). Audited.
+// PUT: multipart/form-data, the PNG or JPEG in the field "file" (≤ 5 MB, ≤ 4096 px a side). Guess the Difference:
+// /images/a = the original, /images/b = with the differences. Jigsaw: /image, its one picture.
+// A published puzzle must stay publishable (A and B the same shape; a Jigsaw keeps a picture). Audited.
 const sideParams = z.object({ id: z.coerce.number().int().positive(), side: z.enum(['a', 'b']) });
-const sideKey = (side) => (side === 'a' ? 'imageA' : 'imageB');
 async function setImage(req, img) {
-  const { id, side } = req.validated.params;
-  const key = sideKey(side);
+  const { id, side = null } = req.validated.params;   // no side: the Jigsaw picture
+  const type = side ? 'guess_difference' : 'jigsaw';
+  const key = { a: 'imageA', b: 'imageB' }[side] || 'image';
   const before = await tx(async (c) => {
     const cur = await P.loadPuzzle(id, c.query, { lock: true });
-    if (cur.p.type !== 'guess_difference') throw badRequest('PUZZLE_TYPE_MISMATCH', 'Only a Guess the Difference puzzle has pictures A and B');
-    if (!img && !cur.p.content[key]) throw notFound('IMAGE_NOT_FOUND', `This puzzle has no picture ${side.toUpperCase()}`);
+    if (cur.p.type !== type) throw badRequest('PUZZLE_TYPE_MISMATCH', side ? 'Only a Guess the Difference puzzle has pictures A and B' : 'Only a Jigsaw has one picture');
+    if (!img && !cur.p.content[key]) throw notFound('IMAGE_NOT_FOUND', `This puzzle has no picture${side ? ` ${side.toUpperCase()}` : ''}`);
     const next = { ...cur.p, content: P.parseContent(cur.p.type, { ...cur.p.content, [key]: img }) };
     if (cur.row.status === 'published') P.assertPublishable(next);
     await P.updatePuzzle(c, id, next, req.admin.id);
@@ -171,20 +171,23 @@ async function setImage(req, img) {
   return { id, side, before };
 }
 
-router.put('/:id/images/:side', Q.uploadImage, validate(sideParams, 'params'), async (req, res) => {
+const putImage = async (req, res) => {
   const a = await Q.inspectImage(req.file, P.IMAGE_FOLDER);
   const img = { path: a.path, sha256: a.sha256, width: a.width, height: a.height, size: a.size, fileName: a.fileName || null };
   let r;
   try { r = await setImage(req, img); } catch (e) { await P.removeImageIfUnused(a.path); throw e; }
   await audit(req, r.before ? 'puzzle.image_replaced' : 'puzzle.image_uploaded', { entityType: 'puzzle', entityId: r.id, details: {
-    side: r.side, fileName: img.fileName, size: img.size, width: img.width, height: img.height, version: img.sha256.slice(0, 16) } });
+    ...(r.side ? { side: r.side } : {}), fileName: img.fileName, size: img.size, width: img.width, height: img.height, version: img.sha256.slice(0, 16) } });
   res.json({ puzzle: await out(r.id) });
-});
-
-router.delete('/:id/images/:side', validate(sideParams, 'params'), async (req, res) => {
+};
+const deleteImage = async (req, res) => {
   const r = await setImage(req, null);
-  await audit(req, 'puzzle.image_removed', { entityType: 'puzzle', entityId: r.id, details: { side: r.side, fileName: r.before.fileName ?? null } });
+  await audit(req, 'puzzle.image_removed', { entityType: 'puzzle', entityId: r.id, details: { ...(r.side ? { side: r.side } : {}), fileName: r.before.fileName ?? null } });
   res.json({ puzzle: await out(r.id) });
-});
+};
+router.put('/:id/images/:side', Q.uploadImage, validate(sideParams, 'params'), putImage);
+router.delete('/:id/images/:side', validate(sideParams, 'params'), deleteImage);
+router.put('/:id/image', Q.uploadImage, validate(idParam, 'params'), putImage);
+router.delete('/:id/image', validate(idParam, 'params'), deleteImage);
 
 module.exports = router;

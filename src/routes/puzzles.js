@@ -42,11 +42,12 @@ router.post('/puzzle-sessions/:id/hint', puzzleHintLimiter, requireAuth, session
   res.set('Cache-Control', 'no-store').json(await puzzles.hint(Number(p.id), sessionId(req)));
 });
 
-// foundWords: Word Search. Guess the Difference sends no result field: the server recorded the taps.
+// foundWords: Word Search. moves: Jigsaw (required there). Guess the Difference sends no result field: the server recorded the taps.
 router.post('/puzzle-sessions/:id/complete', puzzleCompleteLimiter, requireAuth, validate(z.object({ id: z.string().uuid() }), 'params'), validate(z.object({
   foundWords: z.array(z.string().min(1).max(100)).max(P.WORDS.max).optional(),
   durationSeconds: z.number().int().min(0).max(24 * 60 * 60),
   hintsUsed: z.number().int().min(0).max(1000).default(0),
+  moves: z.number().int().min(0).max(100000).optional(),
 })), async (req, res) => {
   const p = await playing(req);
   res.json(await puzzles.complete(Number(p.id), req.validated.params.id.toLowerCase(), req.body));
