@@ -248,6 +248,7 @@ test('Featured bonus: today only, once per profile and day', async () => {
 });
 
 const JIGSAW_RULES = {
+  jigsawSessionMinutes: 60,
   jigsawPieces: { Shishu: 9, 'Bals/Balikas A': 12, 'Bals/Balikas B': 16, 'Bals/Balikas C': 25, 'Kishors/Kishoris': 36, 'Yuvak/Yuvatis A': 49, 'Yuvaks/Yuvatis B': 49, Vadil: 25 },
   jigsawRotation: { Shishu: false, 'Bals/Balikas A': false, 'Bals/Balikas B': false, 'Bals/Balikas C': true, 'Kishors/Kishoris': true, 'Yuvak/Yuvatis A': true, 'Yuvaks/Yuvatis B': true, Vadil: true },
 };

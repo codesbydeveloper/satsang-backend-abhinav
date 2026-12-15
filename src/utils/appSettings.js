@@ -22,6 +22,7 @@ const PUZZLE_SETTINGS = {
   puzzle_min_seconds_per_word: { default: 3, min: 0, max: 60 },
   puzzle_min_seconds_per_difference: { default: 4, min: 0, max: 60 },   // Guess the Difference
   puzzle_min_seconds_per_piece: { default: 2, min: 0, max: 60 },        // Jigsaw
+  puzzle_jigsaw_session_minutes: { default: 60, min: 10, max: 1440 },   // Jigsaw: a started puzzle is valid this long, pauses included
   puzzle_rewards_per_day: { default: 1, min: 1, max: 100 },
   puzzle_featured_bonus: { default: 10, min: 0, max: 10000 },
 };

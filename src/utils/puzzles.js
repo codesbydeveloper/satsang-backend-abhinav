@@ -211,6 +211,7 @@ const jigsaw = {
     const minMoves = played.rows * played.cols - 1;
     if (result.moves < minMoves) throw badRequest('TOO_FEW_MOVES', 'This puzzle cannot be completed with so few moves', { minMoves });
   },
+  sessionMinutes: (rules) => rules.jigsawSessionMinutes,
   minSeconds: (played, rules) => played.rows * played.cols * rules.minSecondsPerPiece,
 };
 

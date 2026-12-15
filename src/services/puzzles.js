@@ -14,12 +14,13 @@ const sparks = require('./sparks');
  * puzzle Sparks: rewardFor('puzzle', age group), puzzle_rewards_per_day times per puzzle and game day
  * (America/New_York), plus puzzle_featured_bonus for today's Featured puzzle (once per profile and game day).
  */
-const SESSION_MINUTES = 30;
+const SESSION_MINUTES = 30;   // every type but Jigsaw (puzzleRules.jigsawSessionMinutes)
 
 const perAge = (value) => Object.fromEntries(AGE_GROUP_KEYS.map((g) => [g, value(g)]));
 const rulesView = (s) => ({
   minSecondsPerWord: s.puzzle_min_seconds_per_word, minSecondsPerDifference: s.puzzle_min_seconds_per_difference, minSecondsPerPiece: s.puzzle_min_seconds_per_piece,
   rewardsPerPuzzlePerDay: s.puzzle_rewards_per_day, featuredBonus: s.puzzle_featured_bonus,
+  jigsawSessionMinutes: s.puzzle_jigsaw_session_minutes,
   jigsawPieces: perAge((g) => s[jigsawPiecesKey(g)]), jigsawRotation: perAge((g) => s[jigsawRotationKey(g)] === 1) });
 const getRules = async (c) => rulesView(await readSettings(PUZZLE_SETTINGS, c));
 
@@ -58,10 +59,11 @@ async function start(profile, puzzleId, now = new Date()) {
   const row = (await query(`SELECT p.* ${USABLE} AND p.id = ?`, [P.PLAYABLE, ageGroup, puzzleId]))[0];
   if (!row) throw notFound('PUZZLE_NOT_FOUND', 'This puzzle is not available');
   const handler = P.HANDLERS[row.type];
-  const content = handler.play(P.fromJson(row.content), profile.content_language, { ageGroup, rules: await getRules() });
+  const rules = await getRules();
+  const content = handler.play(P.fromJson(row.content), profile.content_language, { ageGroup, rules });
   const progress = handler.initialProgress ? handler.initialProgress() : null;
   const id = crypto.randomUUID();
-  const expires = addMinutes(now, SESSION_MINUTES);
+  const expires = addMinutes(now, handler.sessionMinutes ? handler.sessionMinutes(rules) : SESSION_MINUTES);
   // abandoned puzzles of this profile are not kept
   await query('DELETE FROM puzzle_sessions WHERE profile_id = ? AND completed_at IS NULL AND expires_at < ?', [profile.id, toSql(addMinutes(now, -24 * 60))]);
   await query('INSERT INTO puzzle_sessions (id, profile_id, puzzle_id, type, content, progress, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)',

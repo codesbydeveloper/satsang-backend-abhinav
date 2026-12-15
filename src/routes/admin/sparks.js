@@ -45,6 +45,7 @@ const putSchema = z.object({
     minSecondsPerPiece: rule(PUZZLE_SETTINGS.puzzle_min_seconds_per_piece),
     rewardsPerPuzzlePerDay: rule(PUZZLE_SETTINGS.puzzle_rewards_per_day),
     featuredBonus: rule(PUZZLE_SETTINGS.puzzle_featured_bonus),
+    jigsawSessionMinutes: rule(PUZZLE_SETTINGS.puzzle_jigsaw_session_minutes),
     jigsawPieces: perAge(pieces),
     jigsawRotation: perAge(z.boolean()),
   }).refine((r) => Object.keys(r).length > 0, 'Send at least one rule').optional(),
@@ -65,6 +66,7 @@ router.put('/config', validate(putSchema), async (req, res) => {
   if (puzzleRules.minSecondsPerPiece !== undefined) puzzleValues.puzzle_min_seconds_per_piece = puzzleRules.minSecondsPerPiece;
   if (puzzleRules.rewardsPerPuzzlePerDay !== undefined) puzzleValues.puzzle_rewards_per_day = puzzleRules.rewardsPerPuzzlePerDay;
   if (puzzleRules.featuredBonus !== undefined) puzzleValues.puzzle_featured_bonus = puzzleRules.featuredBonus;
+  if (puzzleRules.jigsawSessionMinutes !== undefined) puzzleValues.puzzle_jigsaw_session_minutes = puzzleRules.jigsawSessionMinutes;
   for (const [g, n] of Object.entries(puzzleRules.jigsawPieces || {})) puzzleValues[jigsawPiecesKey(g)] = n;
   for (const [g, on] of Object.entries(puzzleRules.jigsawRotation || {})) puzzleValues[jigsawRotationKey(g)] = on ? 1 : 0;
   await writeSettings(puzzleValues, req.admin.id, PUZZLE_SETTINGS);

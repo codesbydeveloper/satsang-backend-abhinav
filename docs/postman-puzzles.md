@@ -75,7 +75,8 @@ curl -X POST 'http://localhost:3000/api/v1/puzzle-sessions/SESSION_ID/complete' 
 ```
 
 Errors of complete (the session stays open): 400 `PUZZLE_TOO_FAST` (`details.minSeconds`), 400 `TOO_FEW_MOVES`
-(`details.minMoves`), 400 `VALIDATION_ERROR` (no `moves`). A Jigsaw may have no title (`en` and `gu` both null).
+(`details.minMoves`), 400 `VALIDATION_ERROR` (no `moves`). A started Jigsaw is valid for 60 minutes, pauses included
+(`expiresAt`; `puzzleRules.jigsawSessionMinutes`, 10 to 1440; the other puzzles 30), then 409 `PUZZLE_SESSION_EXPIRED`. A Jigsaw may have no title (`en` and `gu` both null).
 
 ### Admin: Jigsaw
 
@@ -90,7 +91,7 @@ curl -X PUT 'http://localhost:3000/api/v1/admin/puzzles/PUZZLE_ID/image' -H 'Aut
 curl -X DELETE 'http://localhost:3000/api/v1/admin/puzzles/PUZZLE_ID/image' -H 'Authorization: Bearer ADMIN_TOKEN'
 
 # Full Admin: only the fields and age groups sent change. Pieces: 4, 6, 9, 12, 16, 20, 25, 30, 36, 42, 49, 56, 64, 72, 81, 90 or 100
-curl -X PUT 'http://localhost:3000/api/v1/admin/sparks/config' -H 'Authorization: Bearer ADMIN_TOKEN' -H 'Content-Type: application/json' -d '{"puzzleRules":{"minSecondsPerPiece":2,"jigsawPieces":{"Shishu":9,"Vadil":25},"jigsawRotation":{"Bals/Balikas C":true}}}'
+curl -X PUT 'http://localhost:3000/api/v1/admin/sparks/config' -H 'Authorization: Bearer ADMIN_TOKEN' -H 'Content-Type: application/json' -d '{"puzzleRules":{"minSecondsPerPiece":2,"jigsawSessionMinutes":60,"jigsawPieces":{"Shishu":9,"Vadil":25},"jigsawRotation":{"Bals/Balikas C":true}}}'
 ```
 
 ## Admin: puzzles

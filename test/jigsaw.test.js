@@ -135,7 +135,7 @@ test('Sparks config: seconds per piece, pieces and rotation per age group (parti
   const A = bearer((await h.adminLogin(await h.makeAdmin('boss@example.org'))).token);
   const URL = '/api/v1/admin/sparks/config';
   const put = (puzzleRules) => api().put(URL).set(A).send({ puzzleRules });
-  for (const bad of [{ minSecondsPerPiece: 61 }, { minSecondsPerPiece: -1 }, { jigsawPieces: {} }, { jigsawPieces: { [KID]: 13 } }, { jigsawPieces: { [KID]: 2 } }, { jigsawPieces: { [KID]: 110 } },
+  for (const bad of [{ minSecondsPerPiece: 61 }, { minSecondsPerPiece: -1 }, { jigsawSessionMinutes: 9 }, { jigsawSessionMinutes: 1441 }, { jigsawSessionMinutes: null }, { jigsawPieces: {} }, { jigsawPieces: { [KID]: 13 } }, { jigsawPieces: { [KID]: 2 } }, { jigsawPieces: { [KID]: 110 } },
     { jigsawPieces: { 'Kishors/Kishoris A': 16 } }, { jigsawPieces: 16 }, { jigsawRotation: { [KID]: 1 } }, { jigsawRotation: {} }]) {
     fails(await put(bad), 400, 'VALIDATION_ERROR');
   }
@@ -160,6 +160,32 @@ test('Sparks config: seconds per piece, pieces and rotation per age group (parti
   const fast = await complete(kid, s, { durationSeconds: 59 });
   assert.deepEqual(fast.body.error.details, { minSeconds: 60 });
   assert.equal((await complete(kid, before, { moves: 15 })).status, 200, 'a started puzzle keeps its pieces');
+});
+
+test('sessions: 60 minutes (configurable) for a Jigsaw, 30 for the other puzzles', async () => {
+  const A = bearer((await h.adminLogin(await h.makeAdmin('boss@example.org'))).token);
+  const id = await addPuzzle();
+  const ws = await tx((c) => P.insertPuzzle(c, { type: 'word_search', titleEn: 'Words', titleGu: 'શબ્દો', ageGroups: [KID],
+    content: P.parseContent('word_search', { wordsEn: ['Diwali', 'Holi', 'Navratri', 'Seva', 'Sabha'].map((word) => ({ word })) }) }, { status: 'published' }));
+  const { kids: [kid] } = await family();
+  const minutes = async (puzzle) => {
+    const { sessionId } = (await start(kid, puzzle)).body;
+    return Number((await h.query('SELECT TIMESTAMPDIFF(MINUTE, created_at, expires_at) AS m FROM puzzle_sessions WHERE id = ?', [sessionId]))[0].m);
+  };
+  assert.deepEqual([await minutes(id), await minutes(ws)], [60, 30]);
+  // the whole session moved into the past: 59 minutes after the start it completes, 61 minutes after it is over
+  const later = (s, m) => h.query('UPDATE puzzle_sessions SET created_at = created_at - INTERVAL ? MINUTE, expires_at = expires_at - INTERVAL ? MINUTE WHERE id = ?', [m, m, s]);
+  const inTime = (await start(kid, id)).body.sessionId;
+  await later(inTime, 59);
+  assert.equal((await complete(kid, inTime)).status, 200);
+  const late = (await start(kid, id)).body.sessionId;
+  await later(late, 61);
+  fails(await complete(kid, late), 409, 'PUZZLE_SESSION_EXPIRED');
+
+  const r = await api().put('/api/v1/admin/sparks/config').set(A).send({ puzzleRules: { jigsawSessionMinutes: 90 } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([r.body.puzzleRulesChanged, r.body.puzzleRules.jigsawSessionMinutes], [[{ rule: 'jigsawSessionMinutes', from: 60, to: 90 }], 90]);
+  assert.deepEqual([await minutes(id), await minutes(ws)], [90, 30]);
 });
 
 test('grids: every allowed piece count is rows × cols, nearly square', () => {
