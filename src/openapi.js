@@ -2,6 +2,7 @@
 // (importable into Postman). Keep this file in step with the routes when endpoints change.
 const { AGE_GROUP_KEYS } = require('./utils/ageGroup');
 const { JIGSAW_PIECES, DIFFICULTIES } = require('./utils/puzzles');
+const { questionLimits: { QUESTION_MAX, OPTION_MAX } } = require('./config');
 const json = (schema) => ({ 'application/json': { schema } });
 const body = (schema, required = true) => ({ required, content: json(schema) });
 const ok = (description, schema) => ({ description, ...(schema ? { content: json(schema) } : {}) });
@@ -172,11 +173,11 @@ module.exports = {
         mode: str({ enum: ['sanatan', 'satsang'], deprecated: true, description: 'Older single-mode field = modes [mode]; modes wins. On PATCH, sending only mode replaces the whole list.' }),
         quizGroupId: int({ nullable: true, deprecated: true, description: 'Older single-group field = quizGroupIds [quizGroupId] (null = none); quizGroupIds wins. On PATCH, sending only quizGroupId replaces the whole list.' }),
         type: str({ enum: ['multiple_choice', 'multi_select', 'true_false', 'arrange_order'] }),
-        textEn: str({ maxLength: 1000, nullable: true }), textGu: str({ maxLength: 1000, nullable: true }),
+        textEn: str({ maxLength: QUESTION_MAX, nullable: true, description: 'Characters = Unicode code points after NFC (trimmed)' }), textGu: str({ maxLength: QUESTION_MAX, nullable: true }),
         explanationEn: str({ maxLength: 2000, nullable: true }), explanationGu: str({ maxLength: 2000, nullable: true, description: 'Shown after the quiz (POST /quiz-sessions/{id}/submit)' }),
         difficulty: str({ enum: ['easy', 'medium', 'hard'] }), useIn: str({ enum: ['quizzes', 'games', 'both'], default: 'both' }),
         ageGroups: { type: 'array', items: str({ enum: AGE_GROUP_KEYS }), description: 'One or more age groups (publishing needs at least 1)' },
-        options: { type: 'array', maxItems: 8, items: obj({ textEn: str({ maxLength: 500, nullable: true }), textGu: str({ maxLength: 500, nullable: true }), isCorrect: bool(), correctPosition: int({ minimum: 1, maximum: 8, nullable: true, description: 'arrange_order only; leave out on every item = the items are written in the correct order' }) }) },
+        options: { type: 'array', maxItems: 8, items: obj({ textEn: str({ maxLength: OPTION_MAX, nullable: true }), textGu: str({ maxLength: OPTION_MAX, nullable: true }), isCorrect: bool(), correctPosition: int({ minimum: 1, maximum: 8, nullable: true, description: 'arrange_order only; leave out on every item = the items are written in the correct order' }) }) },
         writtenBy: str({ maxLength: 100, nullable: true }), notes: str({ maxLength: 1000, nullable: true }),
         imageFileName: str({ maxLength: 255, nullable: true, description: 'The picture named in the sheet; publishing waits until it is uploaded (PUT /admin/questions/{id}/image)' }),
       }, ['type', 'difficulty', 'options']),
@@ -1019,7 +1020,7 @@ module.exports = {
           { name: 'search', in: 'query', schema: str({ maxLength: 200 }) }, { name: 'sort', in: 'query', schema: str({ enum: ['newest', 'oldest', 'updated'], default: 'newest' }) }, ...pageParams],
         responses: { 200: ok('Page', obj({ questions: { type: 'array', items: ref('AdminQuestion') }, page: int(), pageSize: int(), total: int() })), ...errors(400, 401, 403) } }),
       post: op('Admin Questions', 'Create a question (always a draft; audited question.created)', {
-        description: 'Type rules on every save: multiple_choice 2–6 options with exactly 1 correct; multi_select 2–6 options with ≥ 1 correct; true_false exactly 2 options with 1 correct; arrange_order 2–8 items with unique positions 1..n. Every option needs text, the question needs English or Gujarati. 400 QUESTION_INVALID { details: [{ field, message }] } / VALIDATION_ERROR.',
+        description: `Type rules on every save: multiple_choice 2–6 options with exactly 1 correct; multi_select 2–6 options with ≥ 1 correct; true_false exactly 2 options with 1 correct; arrange_order 2–8 items with unique positions 1..n. Every option needs text, the question needs English or Gujarati. At most ${QUESTION_MAX} characters per question text and ${OPTION_MAX} per option text, English and Gujarati each (GET /admin/questions/config): one entry per text in details, e.g. { field: "options.2.textGu", message: "Gujarati option 3 is 82 characters (max ${OPTION_MAX})" }. 400 QUESTION_INVALID { details: [{ field, message }] } / VALIDATION_ERROR.`,
         security: admin, requestBody: body(ref('QuestionInput')),
         responses: { 201: ok('Created', obj({ question: ref('AdminQuestion') })), ...errors(400, 401, 403) } }),
     },
@@ -1028,6 +1029,9 @@ module.exports = {
       responses: { 200: ok('Counts', obj({ threshold: int({ example: 20 }), useIn: str(), modes: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ mode: str(), withoutGroup: int(),
         ageGroups: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ key: str(), label: str() })] } },
         quizGroups: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ id: int(), name: ref('Bilingual'), active: bool(), ageGroups: { type: 'array', items: { allOf: [ref('QuestionCountCell'), obj({ key: str() })] } } })] } } })] } } })), ...errors(401, 403) } }) },
+    '/admin/questions/config': { get: op('Admin Questions', 'The text limits, for live character counters (Full Admin + Content Editor)', {
+      description: "Count characters as the server does: Unicode code points of the trimmed NFC text, in JavaScript [...text.normalize('NFC').trim()].length (not text.length, not bytes). explanationMax is unchanged.",
+      security: admin, responses: { 200: ok('Config', obj({ limits: obj({ questionMax: int({ example: QUESTION_MAX }), optionMax: int({ example: OPTION_MAX }), explanationMax: int({ example: 2000 }) }, ['questionMax', 'optionMax', 'explanationMax']) })), ...errors(401, 403) } }) },
     '/admin/questions/template': { get: op('Admin Questions', "Download the client's question template, NEW layout (.xlsx with How to fill / Questions / Lists tabs; format=csv: the same header as CSV)", {
       security: admin, parameters: [{ name: 'format', in: 'query', schema: str({ enum: ['xlsx', 'csv'], default: 'xlsx' }) }],
       responses: { 200: { description: 'The file', content: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { schema: str({ format: 'binary' }) }, 'text/csv': { schema: str() } } }, ...errors(401, 403, 404) } }) },
@@ -1039,7 +1043,8 @@ module.exports = {
       description: 'Two layouts, told apart by the header NAMES (case, spaces and dots do not matter; never by column letters); neither → 400 SHEET_COLUMNS_MISSING { layout, missing }. '
         + '**New layout (client template, Dec 2026):** ENG. QUESTION, GUJ. QUESTION, ENG. OPT. 1-6, GUJ. OPT. 1-6, CORRECT ANSWER, MODE, QUIZ GROUP / TOPIC, AGE GROUPS, DIFFICULTY, QUESTION TYPE, USE IN, STATUS (required); IMAGE FILE NAME, WRITTEN BY, NOTES, Q NO., CHECK, ENG. EXPLANATION, GUJ. EXPLANATION (optional; Q NO. and CHECK are ignored). '
         + 'MODE, QUIZ GROUP / TOPIC and AGE GROUPS take several values with commas: one question can be in both modes. Each quiz group must already exist and belong to one of the chosen modes (needed unless USE IN is Games). AGE GROUPS: labels such as "Bals / Balikas A (5-7)" (spaces, dashes and the bracket do not matter) or "All Age Groups". '
-        + 'Row errors: a missing English or Gujarati question, an option filled in one language only, a gap in the options, an answer pointing to a blank option, a wrong answer format, unknown MODE / QUESTION TYPE / DIFFICULTY / USE IN / AGE GROUPS / quiz group values, a group of another mode. True / False: the options may be blank (True / સાચું, False / ખોટું are added); answer 1 or 2. Arrange in Order: items in the correct order, answer IN ORDER (the app gets them shuffled). '
+        + `Row errors (both layouts): a question over ${QUESTION_MAX} or an option over ${OPTION_MAX} characters, reported under its own column ("Gujarati option 3 is 82 characters (max ${OPTION_MAX})"). `
+        + 'Row errors (new layout): a missing English or Gujarati question, an option filled in one language only, a gap in the options, an answer pointing to a blank option, a wrong answer format, unknown MODE / QUESTION TYPE / DIFFICULTY / USE IN / AGE GROUPS / quiz group values, a group of another mode. True / False: the options may be blank (True / સાચું, False / ખોટું are added); answer 1 or 2. Arrange in Order: items in the correct order, answer IN ORDER (the app gets them shuffled). '
         + '**Old layout:** Q No. … Check with one Y column per age group, one mode, one group (an unknown group name becomes a new group of that mode), read as before. '
         + 'Both layouts: only rows whose STATUS is "Reviewed - Ready to Import" (any case, - or –) are imported; EXAMPLE rows and other statuses are skipped and listed. A question already in the bank (same English or Gujarati text in a shared mode) is skipped, so a sheet can be uploaded again. The preview is kept for 1 hour; confirm imports the ready rows as drafts.',
       security: admin, requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary', description: '.xlsx or .csv, ≤ 5 MB' }) }, ['file']) } } },
@@ -1051,14 +1056,14 @@ module.exports = {
     '/admin/questions/{id}': {
       get: op('Admin Questions', 'One question', { security: admin, parameters: [idParam], responses: { 200: ok('Question', obj({ question: ref('AdminQuestion') })), ...errors(401, 403, 404) } }),
       patch: op('Admin Questions', 'Edit any fields (options are replaced as a whole when sent; audited question.updated from → to)', {
-        description: 'The type rules apply; a published question must stay publishable (400 QUESTION_NOT_PUBLISHABLE). Changing the type needs the options too (400 OPTIONS_REQUIRED).',
+        description: 'The type rules and text limits apply to the whole question, also to texts not sent: a question saved before the limits must be shortened with the first edit (until then it stays as it is and playable). A published question must stay publishable (400 QUESTION_NOT_PUBLISHABLE). Changing the type needs the options too (400 OPTIONS_REQUIRED).',
         security: admin, parameters: [idParam], requestBody: body(ref('QuestionInput')),
         responses: { 200: ok('Updated', obj({ question: ref('AdminQuestion') })), ...errors(400, 401, 403, 404) } }),
       delete: op('Admin Questions', 'Delete a draft (Full Admin only); a published / archived question is archived instead', {
         description: 'Audited question.deleted or question.archived. Content Editor → 403 ROLE_FORBIDDEN.',
         security: admin, parameters: [idParam], responses: { 200: ok('Deleted or archived', obj({ deleted: bool(), archived: bool(), id: int() })), ...errors(401, 403, 404) } }),
     },
-    '/admin/questions/{id}/duplicate': { post: op('Admin Questions', 'Copy a question as a new draft (same picture; no stats; audited question.duplicated)', {
+    '/admin/questions/{id}/duplicate': { post: op('Admin Questions', 'Copy a question as a new draft (same picture; no stats; a text over the limits → 400 QUESTION_INVALID; audited question.duplicated)', {
       security: admin, parameters: [idParam], responses: { 201: ok('Copy', obj({ question: ref('AdminQuestion') })), ...errors(401, 403, 404) } }) },
     '/admin/questions/{id}/publish': { post: op('Admin Questions', 'Publish (from draft or archived; audited question.published)', {
       description: 'Needs English + Gujarati for the question and every option, ≥ 1 age group, the type rules, and the named picture uploaded: 400 QUESTION_NOT_PUBLISHABLE { details: [{ field, message }] }. 409 STATUS_CONFLICT when already published.',

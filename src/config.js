@@ -56,6 +56,10 @@ const config = {
   mediaDir: path.resolve(process.env.MEDIA_DIR || path.join(__dirname, '..', process.env.NODE_ENV === 'test' ? 'tmp/test-media' : 'media')),
   // Largest music / jingle upload in MB.
   musicMaxMb: Number(process.env.MUSIC_MAX_MB || 10),
+  // Question Bank: most characters of a question and of each answer option, in English and in Gujarati (client approved,
+  // 16 Dec 2026). Counted as Unicode code points after NFC (textLength in src/utils/questions.js). The Admin Panel reads
+  // them from GET /admin/questions/config. The DB columns allow 1000 / 500 characters (older, longer questions stay).
+  questionLimits: { QUESTION_MAX: 120, OPTION_MAX: 75 },
   minAppVersion: process.env.MIN_APP_VERSION || '1.0.0',
   privacyPolicyVersion: process.env.PRIVACY_POLICY_VERSION || '1.0',
   parentalConsentAge: Number(process.env.PARENTAL_CONSENT_AGE || 13),

@@ -112,6 +112,27 @@ curl -X DELETE http://localhost:3000/api/v1/admin/questions/1/image -H "Authoriz
 curl http://localhost:3000/api/v1/admin/questions/counts?useIn=quizzes -H "Authorization: Bearer <adminToken>"
 ```
 
+## Admin: text limits (16 Dec 2026)
+
+A question text has at most **120** characters and an option at most **75**, in English and in Gujarati. Characters are Unicode
+code points after NFC. Explanations keep their limit (2000). The limits are in `src/config.js` (`questionLimits`).
+
+```bash
+# for live counters (Full Admin + Content Editor); count with [...text.normalize('NFC').trim()].length
+curl http://localhost:3000/api/v1/admin/questions/config -H "Authorization: Bearer <adminToken>"
+# { "limits": { "questionMax": 120, "optionMax": 75, "explanationMax": 2000 } }
+```
+
+Create, edit, publish and duplicate answer 400 `QUESTION_INVALID` with one entry per text that is too long:
+
+```json
+{ "error": { "code": "QUESTION_INVALID", "message": "Gujarati option 3 is 82 characters (max 75)",
+  "details": [{ "field": "options.2.textGu", "message": "Gujarati option 3 is 82 characters (max 75)" }] } }
+```
+
+Questions saved before the limits are not changed and stay playable. The next edit or publish needs shorter texts, even when
+the edit changes another field. They can still be unpublished, archived or given a picture. `npm run check:question-lengths` lists them.
+
 ## Admin: template, import, export
 
 The import reads **two layouts**. It tells them apart by the header **names**: case, spaces and dots do not matter, and column letters are never used.

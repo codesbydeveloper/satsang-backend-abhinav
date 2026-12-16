@@ -167,8 +167,19 @@ function skipByStatus(row, v) {
   return null;
 }
 
-const TOO_LONG = (h) => [['textEn', h.textEn, Q.MAX.text], ['textGu', h.textGu, Q.MAX.text], ['explEn', h.explEn, Q.MAX.explanation],
-  ['explGu', h.explGu, Q.MAX.explanation], ['writtenBy', h.writtenBy, Q.MAX.writtenBy], ['notes', h.notes, Q.MAX.notes], ['image', h.image, Q.MAX.imageFileName]];
+const TOO_LONG = (h) => [['explEn', h.explEn, Q.MAX.explanation], ['explGu', h.explGu, Q.MAX.explanation], ['writtenBy', h.writtenBy, Q.MAX.writtenBy], ['notes', h.notes, Q.MAX.notes], ['image', h.image, Q.MAX.imageFileName]];
+
+/** Question and option texts over the limits, each under its own column (header = the layout's column name of a key). */
+function checkLengths(v, options, header, err) {
+  const check = (key, value, max, what) => { const m = Q.lengthProblem(value, max, what); if (m) err(header(key), m); };
+  check('textEn', v.textEn, Q.MAX.text, 'English question');
+  check('textGu', v.textGu, Q.MAX.text, 'Gujarati question');
+  options.forEach((o, i) => {
+    check(`o${i + 1}en`, o.textEn, Q.MAX.option, `English option ${i + 1}`);
+    check(`o${i + 1}gu`, o.textGu, Q.MAX.option, `Gujarati option ${i + 1}`);
+  });
+}
+const headerOf = (columns) => (key) => columns.find((c) => c.key === key).header;
 
 /** Builds and checks the question; the result row. */
 function finish(row, errors, warnings, body, extra = {}) {
@@ -181,7 +192,7 @@ function finish(row, errors, warnings, body, extra = {}) {
   return { row, status: 'ready', errors, warnings, question, ...extra };
 }
 
-// ---------------------------------------------------------------- OLD layout (unchanged rules)
+// ---------------------------------------------------------------- OLD layout
 
 function analyseOld({ row, values: v }, groups) {
   const skipped = skipByStatus(row, v);
@@ -232,11 +243,9 @@ function analyseOld({ row, values: v }, groups) {
     options.forEach((o, i) => { o.correctPosition = i + 1; });
   }
 
-  const labels = { textEn: 'Question (English)', textGu: 'Question (Gujarati)', explEn: 'Explanation (English)', explGu: 'Explanation (Gujarati)', writtenBy: 'Written by', notes: 'Notes', image: 'Image file name' };
+  const labels = { explEn: 'Explanation (English)', explGu: 'Explanation (Gujarati)', writtenBy: 'Written by', notes: 'Notes', image: 'Image file name' };
   for (const [k, value, max] of TOO_LONG(v)) if ((value || '').length > max) err(labels[k], `${labels[k]}: use at most ${max} characters`);
-  options.forEach((o, i) => {
-    if ((o.textEn || '').length > Q.MAX.option || (o.textGu || '').length > Q.MAX.option) err(`Option ${i + 1}`, `Option ${i + 1}: use at most ${Q.MAX.option} characters`);
-  });
+  checkLengths(v, options, headerOf(OLD_COLUMNS), err);
 
   // Quiz group (a name in the sheet; a new name becomes a new group on confirm)
   let quizGroupId = null;
@@ -353,11 +362,9 @@ function analyseNew({ row, values: v }, groups) {
     else if (parsed) options.forEach((o, i) => { o.isCorrect = parsed.nums.includes(i + 1); });
   }
 
-  const labels = { textEn: 'ENG. QUESTION', textGu: 'GUJ. QUESTION', explEn: 'ENG. EXPLANATION', explGu: 'GUJ. EXPLANATION', writtenBy: 'WRITTEN BY', notes: 'NOTES', image: 'IMAGE FILE NAME' };
+  const labels = { explEn: 'ENG. EXPLANATION', explGu: 'GUJ. EXPLANATION', writtenBy: 'WRITTEN BY', notes: 'NOTES', image: 'IMAGE FILE NAME' };
   for (const [k, value, max] of TOO_LONG(v)) if ((value || '').length > max) err(labels[k], `${labels[k]}: use at most ${max} characters`);
-  options.forEach((o, i) => {
-    if ((o.textEn || '').length > Q.MAX.option || (o.textGu || '').length > Q.MAX.option) err(`ENG. OPT. ${i + 1}`, `Option ${i + 1}: use at most ${Q.MAX.option} characters`);
-  });
+  checkLengths(v, options, headerOf(NEW_COLUMNS), err);
 
   // quiz groups: each must exist and be a group of one of the question's modes (no new groups from the sheet)
   const quizGroupIds = [];

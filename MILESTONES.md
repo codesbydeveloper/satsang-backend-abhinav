@@ -68,6 +68,8 @@
     - `GET /quiz-groups`.
     - `GET /questions/sample`: never sends correct answers, explanations or the arrange order.
   - **Other:** `npm run seed:questions-sample` adds 10 placeholder questions per mode (`--remove` deletes them). Steps in `docs/postman-questions.md`.
+- [x] Question text limits (client approved, 16 Dec 2026): question 120, option 75 characters, English and Gujarati each (code points after NFC); admin create / edit / publish / duplicate and both import layouts, one clear error per field; `GET /admin/questions/config` for live counters; older long questions untouched and playable, listed by `npm run check:question-lengths`; no migration (columns allow 1000 / 500); tests in `test/questionLengths.test.js`
+- [ ] Question text limits: live counters in the Admin Panel
 - [x] Question Bank public endpoint: `GET /questions/sample` rate limited (60 / minute per IP, 429 `RATE_LIMITED`)
 - [x] `POST /questions/check` removed (nothing used it and it gave quiz answers away); question stats now count in `POST /quiz-sessions/:id/submit` (migration 031)
 - [ ] Bhakti Blast and Cricket Quest: their own logged-in, server-side grading

@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { makeXlsx } = require('../src/utils/xlsxWriter');
 const I = require('../src/utils/questionImport');
-const { DEFAULT_GROUPS } = require('../src/utils/questions');
+const { DEFAULT_GROUPS, MAX } = require('../src/utils/questions');
 
 const OUT = path.join(__dirname, '..', 'docs', 'question-template', 'Satsang-Spark-Question-Template.xlsx');
 const EXAMPLE = 'EXAMPLE - delete before import';
@@ -53,6 +53,7 @@ const howTo = [
   ['1. Columns'],
   ['• ENG. QUESTION / GUJ. QUESTION: both required.'],
   ['• ENG. OPT. 1-6 / GUJ. OPT. 1-6: options in pairs. Option 3 in English needs option 3 in Gujarati. No gaps (fill 1, 2, 3 … in order).'],
+  [`• Length: a question has at most ${MAX.text} characters and an option at most ${MAX.option}, in English and in Gujarati (spaces count). Longer rows are not imported.`],
   ['• CORRECT ANSWER: Multiple Choice = one option number (2). Multi-Select = numbers with commas (1,3,4). True / False = 1 (True) or 2 (False). Arrange in Order = IN ORDER.'],
   ['• MODE: Satsang, Sanatan, or both (Satsang, Sanatan). One question in both modes is ONE row.'],
   ['• QUIZ GROUP / TOPIC: one or more groups with commas (Sabha 1-10, Festivals). Each must already exist in the Admin Panel and belong to a chosen mode. Needed when USE IN is Quizzes or Both.'],

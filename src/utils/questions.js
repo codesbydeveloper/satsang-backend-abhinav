@@ -4,6 +4,7 @@ const multer = require('multer');
 const sharp = require('sharp');
 const { z } = require('zod');
 const { query } = require('../db');
+const { questionLimits } = require('../config');
 const { ApiError, badRequest, notFound } = require('./errors');
 const { AGE_GROUPS, AGE_GROUP_KEYS } = require('./ageGroup');
 const { storeFile, removeFile, fileUrl } = require('./music');
@@ -20,7 +21,7 @@ const STATUSES = ['draft', 'published', 'archived'];
 const GROUP_TYPES = ['sabha_range', 'topic'];
 const MIN_PUBLISHED = 20;   // counts below this get warning: true
 const OPTION_LIMITS = { multiple_choice: [2, 6], multi_select: [2, 6], true_false: [2, 2], arrange_order: [2, 8] };
-const MAX = { text: 1000, option: 500, explanation: 2000, writtenBy: 100, notes: 1000, imageFileName: 255, groupName: 100 };
+const MAX = { text: questionLimits.QUESTION_MAX, option: questionLimits.OPTION_MAX, explanation: 2000, writtenBy: 100, notes: 1000, imageFileName: 255, groupName: 100 };
 const IMAGE_MAX_MB = 5;
 const IMAGE_MAX_SIDE = 4096;
 
@@ -40,12 +41,17 @@ const clean = (v) => {
   const s = String(v).normalize('NFC').trim();
   return s === '' ? null : s;
 };
-const text = (max) => z.string().max(max * 2).transform(clean).refine((s) => s == null || s.length <= max, `Use at most ${max} characters`)
+/** Characters as the limits count them: Unicode code points of the trimmed NFC text (not bytes, not UTF-16 units). */
+const textLength = (s) => [...(clean(s) || '')].length;
+const text = (max, message = `Use at most ${max} characters`) => z.string().max(max * 2, message).transform(clean).refine((s) => s == null || s.length <= max, message)
   .refine((s) => s == null || !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s), 'No control characters').nullable();
 
+// Question and option texts: the real limit is in lengthProblems (a clear message per field); this only stops huge bodies.
+const limitedText = (max) => text(5000, `Use at most ${max} characters`);
+
 const optionSchema = z.object({
-  textEn: text(MAX.option).optional(),
-  textGu: text(MAX.option).optional(),
+  textEn: limitedText(MAX.option).optional(),
+  textGu: limitedText(MAX.option).optional(),
   isCorrect: z.boolean().optional(),
   correctPosition: z.number().int().min(1).max(8).nullable().optional(),
 });
@@ -63,8 +69,8 @@ const questionFields = {
   quizGroupId: z.number().int().positive().nullable().optional(),
   quizGroupIds: z.array(z.number().int().positive()).max(MAX_GROUPS).optional(),
   type: z.enum(TYPES),
-  textEn: text(MAX.text).optional(),
-  textGu: text(MAX.text).optional(),
+  textEn: limitedText(MAX.text).optional(),
+  textGu: limitedText(MAX.text).optional(),
   explanationEn: text(MAX.explanation).optional(),
   explanationGu: text(MAX.explanation).optional(),
   difficulty: z.enum(DIFFICULTIES),
@@ -131,7 +137,24 @@ function fillPositions(q) {
 
 const TYPE_LABEL = { multiple_choice: 'A multiple choice question', multi_select: 'A multi-select question', true_false: 'A true / false question', arrange_order: 'An arrange-in-order question' };
 
-/** The per-type rules (checked on every save, draft too): [{ field, message }]. */
+/** "Gujarati option 3 is 82 characters (max 75)", or null when the text fits. */
+function lengthProblem(value, max, what) {
+  const n = textLength(value);
+  return n > max ? `${what} is ${n} characters (max ${max})` : null;
+}
+/**
+ * Question and option texts over the limits: [{ field, message }]. Part of the rules of every save and publish. Questions
+ * saved before the limits (16 Dec 2026) stay as they are and playable; editing, publishing or copying one needs shorter
+ * texts (npm run check:question-lengths lists them).
+ */
+function lengthProblems(q) {
+  return [
+    ['textEn', q.textEn, MAX.text, 'English question'], ['textGu', q.textGu, MAX.text, 'Gujarati question'],
+    ...q.options.flatMap((o, i) => [[`options.${i}.textEn`, o.textEn, MAX.option, `English option ${i + 1}`], [`options.${i}.textGu`, o.textGu, MAX.option, `Gujarati option ${i + 1}`]]),
+  ].map(([field, value, max, what]) => ({ field, message: lengthProblem(value, max, what) })).filter((p) => p.message);
+}
+
+/** The per-type rules and the text lengths (checked on every save, draft too): [{ field, message }]. */
 function structureProblems(q) {
   const out = [];
   const add = (field, message) => out.push({ field, message });
@@ -155,7 +178,7 @@ function structureProblems(q) {
       add('options', `Give every item a unique correct position from 1 to ${n}`);
     }
   }
-  return out;
+  return [...out, ...lengthProblems(q)];
 }
 
 /** What still stops publishing (on top of the type rules): English + Gujarati everywhere, ≥ 1 age group, the picture. */
@@ -216,6 +239,13 @@ async function hydrate(rows, q = query) {
       },
     };
   });
+}
+
+/** Every question over the limits: [{ id, status, modes, sample, problems: [{ field, message }], text }] (check:question-lengths). */
+async function longQuestions() {
+  const all = await hydrate(await query('SELECT * FROM questions ORDER BY id'));
+  return all.map(({ row, q }) => ({ id: Number(row.id), status: row.status, modes: q.modes, sample: !!row.is_sample, problems: lengthProblems(q), text: q.textEn || q.textGu }))
+    .filter((x) => x.problems.length);
 }
 
 // ---------------------------------------------------------------- views
@@ -354,7 +384,7 @@ async function updateQuestion(c, id, q, adminId) {
   await writeChildren(c, id, q);
 }
 
-/** Throws 400 QUESTION_INVALID with the type-rule problems, or QUESTION_NOT_PUBLISHABLE when `published`. */
+/** Throws 400 QUESTION_INVALID with the type-rule and length problems, or QUESTION_NOT_PUBLISHABLE when `published`. */
 function assertValid(q, { published = false } = {}) {
   const s = structureProblems(q);
   if (s.length) throw badRequest('QUESTION_INVALID', s[0].message, s);
@@ -448,7 +478,7 @@ async function counts({ useIn = null } = {}) {
 
 module.exports = {
   MODES, TYPES, DIFFICULTIES, USE_IN, STATUSES, GROUP_TYPES, MIN_PUBLISHED, OPTION_LIMITS, MAX, DEFAULT_GROUPS, IMAGE_MAX_MB,
-  MAX_GROUPS, defaultGroupType, clean, createSchema, patchSchema, normalise, mergePatch, sortModes, modeLabel, checkGroups, fillPositions, structureProblems, publishProblems, languages,
+  MAX_GROUPS, defaultGroupType, clean, createSchema, patchSchema, normalise, mergePatch, sortModes, modeLabel, checkGroups, fillPositions, textLength, lengthProblem, lengthProblems, longQuestions, structureProblems, publishProblems, languages,
   loadQuestion, hydrate, adminView, appView, groupView, correctIds, isRight, insertQuestion, updateQuestion, checkGroup, assertValid,
   uploadImage, inspectImage, removeImageIfUnused, counts, shuffle,
 };

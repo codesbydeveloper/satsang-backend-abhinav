@@ -91,6 +91,11 @@ router.get('/counts', validate(z.object({ useIn: z.enum(['quizzes', 'games']).op
   res.json(await Q.counts({ useIn: req.validated.query.useIn }));
 });
 
+// The text limits for the editor's live counters (characters = Unicode code points after NFC: [...s.normalize('NFC')].length).
+router.get('/config', (_req, res) => {
+  res.json({ limits: { questionMax: Q.MAX.text, optionMax: Q.MAX.option, explanationMax: Q.MAX.explanation } });
+});
+
 router.get('/template', validate(z.object({ format: z.enum(['xlsx', 'csv']).default('xlsx') }), 'query'), async (req, res) => {
   if (req.validated.query.format === 'csv') {
     res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="Satsang-Spark-Question-Template.csv"' });
@@ -223,9 +228,11 @@ router.patch('/:id', validate(idParam, 'params'), validate(Q.patchSchema), async
   res.json({ question: await out(id) });
 });
 
-// A copy as a new DRAFT (same picture file; no stats).
+// A copy as a new DRAFT (same picture file; no stats). A question over the length limits cannot be copied: shorten it first.
 router.post('/:id/duplicate', validate(idParam, 'params'), async (req, res) => {
   const src = await Q.loadQuestion(qid(req));
+  const long = Q.lengthProblems(src.q);
+  if (long.length) throw badRequest('QUESTION_INVALID', long[0].message, long);
   const r = src.row;
   const q = { ...src.q, image: r.image_path ? { path: r.image_path, sha256: r.image_sha256, width: r.image_width, height: r.image_height } : null };
   const id = await tx((c) => Q.insertQuestion(c, q, { adminId: req.admin.id }));

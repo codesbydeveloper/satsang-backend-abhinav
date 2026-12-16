@@ -54,6 +54,9 @@ Matching ignores upper and lower case and extra spaces.
 
 - Both `ENG. QUESTION` and `GUJ. QUESTION` must be filled.
 - Options come in pairs: if `ENG. OPT. 3` is filled, `GUJ. OPT. 3` must be too, and the other way round. Fill them from 1 with no gaps.
+- **Length:** a question has at most **120 characters** and each option at most **75 characters**, in English and in Gujarati (each language on its own). Longer texts are row errors under their own column, e.g. `GUJ. OPT. 3`: "Gujarati option 3 is 82 characters (max 75)". The same limits apply to the old layout and to the Admin Panel. Explanations keep their limit of 2000 characters.
+  - Counted as Unicode characters (code points after NFC), not bytes. Spaces and punctuation count. In Gujarati every vowel sign and halant counts as one: `સ્વામી` is 6 (સ ્ વ ા મ ી). Spaces at the start and end are not counted.
+  - In Google Sheets or Excel, `=LEN(A2)` gives the same number for English and Gujarati text.
 - Every number in `CORRECT ANSWER` must point to a filled option. Multiple Choice and True / False take exactly one number.
 - Multiple Choice and Multi-Select need 2–6 options. Arrange in Order needs 2–6 items in the sheet (up to 8 in the Admin Panel), written in the **correct** order. The app always shows them shuffled.
 - True / False: leave all options blank (True / સાચું and False / ખોટું are added), or write exactly 2 options.
