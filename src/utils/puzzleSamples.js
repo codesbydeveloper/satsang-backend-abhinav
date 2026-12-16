@@ -29,6 +29,9 @@ const SAMPLES = [
     ['Seva', 'સેવા', 'Selfless service', 'નિઃસ્વાર્થ કામ'], ['Sabha', 'સભા', 'Weekly gathering', 'સાપ્તાહિક મેળાવડો']]],
 ];
 
+// The difficulty of the 1st to 5th sample of each type (migration 040 gives samples seeded earlier the same mix).
+const SAMPLE_DIFFICULTIES = ['easy', 'medium', 'hard', 'medium', 'easy'];
+
 const exists = async (type, titleEn) => (await query('SELECT 1 FROM puzzles WHERE type = ? AND title_en = ? AND is_sample = 1', [type, titleEn])).length > 0;
 async function addSample(p) {
   P.assertPublishable(p);
@@ -39,19 +42,19 @@ async function addSample(p) {
 async function seedSamples() {
   let created = 0;
   let skipped = 0;
-  for (const [en, gu, words] of SAMPLES) {
+  for (const [i, [en, gu, words]] of SAMPLES.entries()) {
     const titleEn = `[Sample] ${en}`;
     if (await exists('word_search', titleEn)) { skipped++; continue; }
-    const p = { type: 'word_search', titleEn, titleGu: `[નમૂનો] ${gu}`, ageGroups: AGE_GROUP_KEYS, content: P.parseContent('word_search', {
+    const p = { type: 'word_search', difficulty: SAMPLE_DIFFICULTIES[i], titleEn, titleGu: `[નમૂનો] ${gu}`, ageGroups: AGE_GROUP_KEYS, content: P.parseContent('word_search', {
       wordsEn: words.map(([word, , hint]) => ({ word, hint })), wordsGu: words.map(([, word, , hint]) => ({ word, hint })) }) };
     await addSample(p);
     created++;
   }
   for (const [type, build] of [['guess_difference', buildDifferenceSamples], ['jigsaw', buildJigsawSamples]]) {
-    for (const s of await build()) {
+    for (const [i, s] of (await build()).entries()) {
       const titleEn = `[Sample] ${s.titleEn}`;
       if (await exists(type, titleEn)) { skipped++; continue; }
-      await addSample({ type, titleEn, titleGu: `[નમૂનો] ${s.titleGu}`, ageGroups: AGE_GROUP_KEYS, content: P.parseContent(type, s.content) });
+      await addSample({ type, difficulty: SAMPLE_DIFFICULTIES[i], titleEn, titleGu: `[નમૂનો] ${s.titleGu}`, ageGroups: AGE_GROUP_KEYS, content: P.parseContent(type, s.content) });
       created++;
     }
   }

@@ -21,6 +21,7 @@ const out = async (id) => P.adminView(await P.loadPuzzle(id));
 
 router.get('/', validate(z.object({
   type: z.enum(P.PLAYABLE).optional(), status: z.enum(P.STATUSES).optional(), ageGroup: z.enum(AGE_GROUP_KEYS).optional(),
+  difficulty: z.enum(P.DIFFICULTIES).optional(),
   search: z.string().trim().max(100).optional(),
   page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(25),
 }), 'query'), async (req, res) => {
@@ -28,6 +29,7 @@ router.get('/', validate(z.object({
   const w = ['1 = 1'];
   const params = [];
   if (f.type) { w.push('p.type = ?'); params.push(f.type); }
+  if (f.difficulty) { w.push('p.difficulty = ?'); params.push(f.difficulty); }
   if (f.status) { w.push('p.status = ?'); params.push(f.status); }
   if (f.ageGroup) { w.push('EXISTS (SELECT 1 FROM puzzle_age_groups a WHERE a.puzzle_id = p.id AND a.age_group = ?)'); params.push(f.ageGroup); }
   if (f.search) {
@@ -90,8 +92,9 @@ router.delete('/featured/:date', validate(dayParam, 'params'), async (req, res) 
 router.post('/', validate(P.createSchema), async (req, res) => {
   const p = { ...req.body, content: P.parseContent(req.body.type, P.fromAdmin(req.body.type, req.body.content)) };
   const id = await tx((c) => P.insertPuzzle(c, p, { adminId: req.admin.id }));
-  await audit(req, 'puzzle.created', { entityType: 'puzzle', entityId: id, details: { type: p.type, titleEn: p.titleEn ?? null, titleGu: p.titleGu ?? null } });
-  res.status(201).json({ puzzle: await out(id) });
+  const puzzle = await out(id);
+  await audit(req, 'puzzle.created', { entityType: 'puzzle', entityId: id, details: { type: p.type, difficulty: puzzle.difficulty, titleEn: p.titleEn ?? null, titleGu: p.titleGu ?? null } });
+  res.status(201).json({ puzzle });
 });
 
 router.get('/:id', validate(idParam, 'params'), async (req, res) => {

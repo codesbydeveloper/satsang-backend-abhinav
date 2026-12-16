@@ -21,6 +21,45 @@ curl -X POST '{{base}}/puzzle-sessions/{{sessionId}}/complete' -H 'Authorization
 curl -X POST '{{base}}/puzzle-sessions/{{sessionId}}/complete' -H 'Authorization: Bearer {{childToken}}' -H 'Content-Type: application/json' -d '{"foundWords":["દિવાળી","હોળી","નવરાત્રી","જન્માષ્ટમી","ઉત્તરાયણ"],"durationSeconds":45,"hintsUsed":0}'
 ```
 
+## Difficulty (migration 040)
+
+Every puzzle has a `difficulty`: `easy`, `medium` (default) or `hard`. It is in every puzzle of `GET /puzzles`, in
+`featured` and in `puzzle` of the start:
+
+```json
+{ "id": 12, "type": "jigsaw", "difficulty": "hard", "title": { "en": "[Sample] Peacock", "gu": "[નમૂનો] મોર" }, "doneToday": false, "featured": false }
+```
+
+- **Order:** the puzzles of each type come shuffled, difficulties mixed. A profile sees the same order all day (New York
+  day) and another one the next day; another profile has its own order. Today's Featured puzzle is always first in its type.
+  The admin `sortOrder` orders the Admin Panel list only.
+- **Jigsaw:** medium = the pieces of the age group (`puzzleRules.jigsawPieces`), easy = the next smaller allowed count, hard =
+  the next bigger one, always 4 to 100. With the default rules:
+
+| Age group | easy | medium | hard |
+|---|---|---|---|
+| Shishu | 6 | 9 | 12 |
+| Bals/Balikas A | 9 | 12 | 16 |
+| Bals/Balikas B | 12 | 16 | 20 |
+| Bals/Balikas C, Vadil | 20 | 25 | 30 |
+| Kishors/Kishoris | 30 | 36 | 42 |
+| Yuvak/Yuvatis A, Yuvaks/Yuvatis B | 42 | 49 | 56 |
+
+- **Word Search, Guess the Difference:** a label set by the admin; the words, pictures and rules do not change.
+
+```bash
+# create with a difficulty (without it: medium)
+curl -X POST '{{base}}/admin/puzzles' -H 'Authorization: Bearer {{adminToken}}' -H 'Content-Type: application/json' -d '{"type":"jigsaw","difficulty":"hard","titleEn":"Peacock","titleGu":"મોર","ageGroups":["Bals/Balikas B"]}'
+
+# change it (a started puzzle keeps its pieces)
+curl -X PATCH '{{base}}/admin/puzzles/{{puzzleId}}' -H 'Authorization: Bearer {{adminToken}}' -H 'Content-Type: application/json' -d '{"difficulty":"easy"}'
+
+# filter
+curl -X GET '{{base}}/admin/puzzles?type=jigsaw&difficulty=hard' -H 'Authorization: Bearer {{adminToken}}'
+```
+
+Any other value: 400 `VALIDATION_ERROR` (field `difficulty`).
+
 ## App: Guess the Difference (puzzles part 2)
 
 Setup: `npm run migrate` (migration 038), then `npm run seed:puzzles-sample` (adds 5 [Sample] Guess the Difference puzzles).
@@ -97,14 +136,14 @@ curl -X PUT 'http://localhost:3000/api/v1/admin/sparks/config' -H 'Authorization
 ## Admin: puzzles
 
 ```bash
-# filters: type, status, ageGroup, search, page, pageSize
+# filters: type, status, difficulty, ageGroup, search, page, pageSize
 curl -X GET '{{base}}/admin/puzzles?type=word_search&status=published&page=1&pageSize=25' -H 'Authorization: Bearer {{adminToken}}'
 
 curl -X POST '{{base}}/admin/puzzles' -H 'Authorization: Bearer {{adminToken}}' -H 'Content-Type: application/json' -d '{"type":"word_search","titleEn":"Avatars","titleGu":"અવતારો","ageGroups":["Bals/Balikas A","Bals/Balikas B"],"content":{"wordsEn":[{"word":"Rama","hint":"Prince of Ayodhya"},{"word":"Krishna"},{"word":"Narasimha"},{"word":"Vamana"},{"word":"Matsya"}],"wordsGu":[{"word":"રામ","hint":"અયોધ્યાના રાજકુમાર"},{"word":"કૃષ્ણ"},{"word":"નૃસિંહ"},{"word":"વામન"},{"word":"મત્સ્ય"}]}}'
 
 curl -X GET '{{base}}/admin/puzzles/{{puzzleId}}' -H 'Authorization: Bearer {{adminToken}}'
 
-# any of titleEn, titleGu, ageGroups, sortOrder, content (content is replaced as a whole)
+# any of difficulty, titleEn, titleGu, ageGroups, sortOrder, content (content is replaced as a whole)
 curl -X PATCH '{{base}}/admin/puzzles/{{puzzleId}}' -H 'Authorization: Bearer {{adminToken}}' -H 'Content-Type: application/json' -d '{"titleEn":"Avatars of Vishnu","sortOrder":2}'
 
 curl -X POST '{{base}}/admin/puzzles/{{puzzleId}}/publish' -H 'Authorization: Bearer {{adminToken}}'

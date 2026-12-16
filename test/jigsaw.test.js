@@ -63,8 +63,8 @@ test('list and start: the picture, rows, cols and rotation of each age group', a
   const { kids: [kid] } = await family();
   const l = await api().get('/api/v1/puzzles').set(kid.auth);
   const section = l.body.types.find((t) => t.type === 'jigsaw');
-  assert.deepEqual([section.comingSoon, section.puzzles.map((p) => p.id)], [false, [id, bare]]);
-  assert.deepEqual(section.puzzles[1].title, { en: null, gu: null }, 'titles are optional');
+  assert.deepEqual([section.comingSoon, section.puzzles.map((p) => p.id).sort((a, b) => a - b)], [false, [id, bare]]);
+  assert.deepEqual(section.puzzles.find((p) => p.id === bare).title, { en: null, gu: null }, 'titles are optional');
 
   const r = await start(kid, id);
   assert.equal(r.status, 201, JSON.stringify(r.body));

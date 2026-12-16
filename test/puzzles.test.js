@@ -24,6 +24,7 @@ let seq = 0;
 
 const addPuzzle = ({ ageGroups = [KID], status = 'published', content = CONTENT } = {}) => tx((c) => P.insertPuzzle(c, {
   type: 'word_search', titleEn: `Puzzle ${++seq}`, titleGu: `કોયડો ${seq}`, ageGroups, content: P.parseContent('word_search', content) }, { status }));
+const ids = (puzzles) => puzzles.map((p) => p.id).sort((x, y) => x - y);   // the app's order is shuffled (puzzleDifficulty.test.js)
 const feature = (id, date = etDate()) => h.query('REPLACE INTO featured_puzzles (featured_date, puzzle_id) VALUES (?,?)', [date, id]);
 
 /** A parent with children of these ages; each child has its own device session. */
@@ -72,16 +73,16 @@ test('GET /puzzles: published puzzles of the age group by type, Featured, Coming
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.ageGroup, KID);
   assert.equal(r.body.date, etDate());
-  assert.deepEqual(r.body.types.map((t) => [t.type, t.comingSoon, t.puzzles.map((p) => p.id)]), [
+  assert.deepEqual(r.body.types.map((t) => [t.type, t.comingSoon, ids(t.puzzles)]), [
     ['word_search', false, [a, b]], ['guess_difference', false, []], ['jigsaw', false, []],
     ['connect_dots', true, []], ['coloring', true, []], ['crossword', true, []]]);
   const item = r.body.types[0].puzzles[0];
-  assert.deepEqual(Object.keys(item), ['id', 'type', 'title', 'doneToday', 'featured']);
+  assert.deepEqual(Object.keys(item), ['id', 'type', 'difficulty', 'title', 'doneToday', 'featured']);
   assert.ok(item.title.en && item.title.gu);
   assert.deepEqual(r.body.featured, { ...item, featured: true, bonusSparks: 10 });
 
   const t = await list(teen);
-  assert.deepEqual(t.body.types[0].puzzles.map((p) => p.id), [b, c]);
+  assert.deepEqual(ids(t.body.types[0].puzzles), [b, c]);
   assert.equal(t.body.featured, null, 'the Featured puzzle is not for this age group');
   await feature(a, '2020-01-01');
   await h.query('DELETE FROM featured_puzzles WHERE featured_date = ?', [etDate()]);
@@ -193,7 +194,7 @@ test('Sparks: once per puzzle, profile and New York day', async () => {
   const first = await play(kid, a);
   assert.deepEqual([first.puzzleId, first.sparksEarned, first.featuredBonus, first.reason, first.balance.balance], [a, 5, 0, null, before + 5]);
   const items = (await list(kid)).body.types[0].puzzles;
-  assert.deepEqual(items.map((p) => [p.id, p.doneToday]), [[a, true], [b, false]]);
+  assert.deepEqual(Object.fromEntries(items.map((p) => [p.id, p.doneToday])), { [a]: true, [b]: false });
   const again = await play(kid, a);
   assert.deepEqual([again.sparksEarned, again.reason, again.balance.balance], [0, 'ALREADY_EARNED_TODAY', before + 5]);
 
@@ -205,7 +206,7 @@ test('Sparks: once per puzzle, profile and New York day', async () => {
   assert.equal((await play(sibling, a)).sparksEarned, 5, 'each child on their own');
 
   await h.query('UPDATE puzzle_sessions SET puzzle_day = puzzle_day - INTERVAL 1 DAY');
-  assert.equal((await list(kid)).body.types[0].puzzles[0].doneToday, false);
+  assert.equal((await list(kid)).body.types[0].puzzles.some((p) => p.doneToday), false);
   assert.equal((await play(kid, a)).sparksEarned, 5, 'a new day');
 
   await h.query("UPDATE sparks_reward_config SET sparks = 0 WHERE activity = 'puzzle'");
@@ -311,8 +312,8 @@ test('admin: CRUD, publish / unpublish, roles, audit', async () => {
   assert.deepEqual((await api().get(`${URL}/${id}`).set(E)).body.puzzle.content, CONTENT, 'nothing half-saved');
 
   await addPuzzle({ status: 'draft', ageGroups: [OLDER] });
-  const ids = async (qs) => (await api().get(URL + qs).set(E)).body.puzzles.map((p) => p.id).length;
-  assert.deepEqual([await ids(''), await ids('?status=draft'), await ids(`?ageGroup=${encodeURIComponent(KID)}`), await ids('?search=festiv'), await ids('?pageSize=1')], [2, 1, 1, 1, 1]);
+  const count = async (qs) => (await api().get(URL + qs).set(E)).body.puzzles.map((p) => p.id).length;
+  assert.deepEqual([await count(''), await count('?status=draft'), await count(`?ageGroup=${encodeURIComponent(KID)}`), await count('?search=festiv'), await count('?pageSize=1')], [2, 1, 1, 1, 1]);
 
   // a started session survives unpublish and delete
   const { kids: [kid] } = await family();

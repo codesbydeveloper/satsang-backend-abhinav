@@ -31,18 +31,29 @@ const USABLE = `FROM puzzles p JOIN puzzle_age_groups a ON a.puzzle_id = p.id
 /** The id of a game day's Featured puzzle (0 = none). */
 const featuredOn = async (day, q = query) => Number((await q('SELECT puzzle_id FROM featured_puzzles WHERE featured_date = ?', [day]))[0]?.puzzle_id || 0);
 
+/**
+ * A profile's order of the puzzles on a game day: today's Featured puzzle first, the others shuffled (difficulties mixed).
+ * Sorted by a hash of profile + day + puzzle: the same all day, another order the next day, and a puzzle published or
+ * unpublished during the day does not move the others. The admin's sortOrder only orders the Admin Panel list.
+ */
+function shuffledFor(profileId, day, puzzles) {
+  const key = (p) => crypto.createHash('sha256').update(`${profileId}|${day}|${p.id}`).digest('hex');
+  return puzzles.map((p) => ({ p, k: key(p) }))
+    .sort((a, b) => Number(b.p.featured) - Number(a.p.featured) || (a.k < b.k ? -1 : 1)).map(({ p }) => p);
+}
+
 async function list(profile, now = new Date()) {
   const ageGroup = effectiveAgeGroup(profile);
   const day = etDate(now);
-  const rows = await query(`SELECT p.id, p.type, p.title_en, p.title_gu ${USABLE} ORDER BY p.sort_order, p.id`, [P.PLAYABLE, ageGroup]);
+  const rows = await query(`SELECT p.id, p.type, p.difficulty, p.title_en, p.title_gu ${USABLE}`, [P.PLAYABLE, ageGroup]);
   const done = await query('SELECT puzzle_id AS id, COUNT(*) AS n FROM puzzle_sessions WHERE profile_id = ? AND puzzle_day = ? AND rewarded = 1 GROUP BY puzzle_id', [profile.id, day]);
   const rules = await getRules();
   const featuredId = await featuredOn(day);
-  const puzzles = rows.map((r) => ({
-    id: Number(r.id), type: r.type, title: P.title(r),
+  const puzzles = shuffledFor(Number(profile.id), day, rows.map((r) => ({
+    id: Number(r.id), type: r.type, difficulty: r.difficulty, title: P.title(r),
     doneToday: Number(done.find((d) => Number(d.id) === Number(r.id))?.n || 0) >= rules.rewardsPerPuzzlePerDay,
     featured: Number(r.id) === featuredId,
-  }));
+  })));
   const featured = puzzles.find((p) => p.featured);
   return {
     profileId: Number(profile.id), ageGroup, date: day,
@@ -60,7 +71,7 @@ async function start(profile, puzzleId, now = new Date()) {
   if (!row) throw notFound('PUZZLE_NOT_FOUND', 'This puzzle is not available');
   const handler = P.HANDLERS[row.type];
   const rules = await getRules();
-  const content = handler.play(P.fromJson(row.content), profile.content_language, { ageGroup, rules });
+  const content = handler.play(P.fromJson(row.content), profile.content_language, { ageGroup, rules, difficulty: row.difficulty });
   const progress = handler.initialProgress ? handler.initialProgress() : null;
   const id = crypto.randomUUID();
   const expires = addMinutes(now, handler.sessionMinutes ? handler.sessionMinutes(rules) : SESSION_MINUTES);
@@ -70,7 +81,7 @@ async function start(profile, puzzleId, now = new Date()) {
     [id, profile.id, row.id, row.type, JSON.stringify(content), progress && JSON.stringify(progress), toSql(now), toSql(expires)]);
   return {
     sessionId: id, expiresAt: toSql(expires),
-    puzzle: { id: Number(row.id), type: row.type, title: P.title(row), featured: (await featuredOn(etDate(now))) === Number(row.id) },
+    puzzle: { id: Number(row.id), type: row.type, difficulty: row.difficulty, title: P.title(row), featured: (await featuredOn(etDate(now))) === Number(row.id) },
     content: handler.view ? handler.view(content) : content,
   };
 }

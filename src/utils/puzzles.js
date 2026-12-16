@@ -10,6 +10,8 @@ const { fileUrl, removeFile } = require('./music');
 const TYPES = ['word_search', 'guess_difference', 'jigsaw'];
 const COMING_SOON = ['connect_dots', 'coloring', 'crossword'];
 const STATUSES = ['draft', 'published'];
+const DIFFICULTIES = ['easy', 'medium', 'hard'];   // set by the admin; only Jigsaw plays differently (piecesFor)
+const DEFAULT_DIFFICULTY = 'medium';
 const MAX = { title: 100, word: 60, hint: 200 };
 const WORDS = { min: 5, max: 20 };          // per language (min: to publish; the same rules as the Admin Panel's src/puzzles.js)
 const LETTERS = { min: 2, max: 12 };        // per word
@@ -183,7 +185,7 @@ const guessDifference = {
 
 // ---------------------------------------------------------------- Jigsaw
 
-// One picture. The app cuts it into rows × cols pieces (by age group, puzzleRules) and checks the board itself; the
+// One picture. The app cuts it into rows × cols pieces (by age group, puzzleRules, and difficulty) and checks the board itself; the
 // server checks the time and the number of moves.
 /** The piece counts that make a grid of nearly square shape (n × n or n × (n + 1)): 4 (2 × 2) … 100 (10 × 10). */
 const JIGSAW_PIECES = [2, 3, 4, 5, 6, 7, 8, 9, 10].flatMap((n) => (n < 10 ? [n * n, n * (n + 1)] : [n * n]));
@@ -191,6 +193,12 @@ const JIGSAW_PIECES = [2, 3, 4, 5, 6, 7, 8, 9, 10].flatMap((n) => (n < 10 ? [n *
 function gridOf(pieces) {
   const rows = Math.floor(Math.sqrt(pieces));
   return { rows, cols: pieces / rows };
+}
+/** The pieces of an age group (medium) for a difficulty: easy / hard = the next smaller / bigger count of JIGSAW_PIECES, never outside it. */
+function piecesFor(agePieces, difficulty) {
+  const step = { easy: -1, hard: 1 }[difficulty] || 0;
+  const i = JIGSAW_PIECES.indexOf(agePieces) + step;
+  return JIGSAW_PIECES[Math.min(Math.max(i, 0), JIGSAW_PIECES.length - 1)];
 }
 
 const jigsaw = {
@@ -203,8 +211,8 @@ const jigsaw = {
     return { image: current?.image ?? null };
   },
   adminContent: (c) => ({ image: c.image && { ...c.image, ...appImage(c.image) } }),
-  /** What the session keeps: the grid of the age group as it is now (a later rules change does not touch it). */
-  play: (c, language, { ageGroup, rules }) => ({ image: c.image, ...gridOf(rules.jigsawPieces[ageGroup]), rotation: rules.jigsawRotation[ageGroup] }),
+  /** What the session keeps: the grid of the age group and difficulty as they are now (a later change does not touch it). */
+  play: (c, language, { ageGroup, rules, difficulty }) => ({ image: c.image, ...gridOf(piecesFor(rules.jigsawPieces[ageGroup], difficulty)), rotation: rules.jigsawRotation[ageGroup] }),
   view: ({ image: img, rows, cols, rotation }) => ({ image: appImage(img), width: img.width, height: img.height, rows, cols, pieces: rows * cols, rotation }),
   check(played, result) {
     if (result.moves === undefined) throw badRequest('VALIDATION_ERROR', 'Some fields are invalid', [{ field: 'moves', message: 'Send the number of moves' }]);
@@ -242,6 +250,7 @@ const PLAYABLE = Object.keys(HANDLERS);
 const fields = {
   titleEn: text(MAX.title).optional(), titleGu: text(MAX.title).optional(),
   ageGroups: z.array(z.enum(AGE_GROUP_KEYS)).max(AGE_GROUP_KEYS.length).optional(),
+  difficulty: z.enum(DIFFICULTIES).optional(),
   sortOrder: z.number().int().min(0).max(10000).optional(), content: z.unknown().optional(),
 };
 /** A Jigsaw may have no title; the other types need one to save and both to publish. */
@@ -288,7 +297,7 @@ async function hydrate(rows, q = query) {
   if (!rows.length) return [];
   const ages = await q('SELECT * FROM puzzle_age_groups WHERE puzzle_id IN (?)', [rows.map((r) => r.id)]);
   return rows.map((row) => ({ row, p: {
-    type: row.type, titleEn: row.title_en, titleGu: row.title_gu, sortOrder: Number(row.sort_order),
+    type: row.type, difficulty: row.difficulty, titleEn: row.title_en, titleGu: row.title_gu, sortOrder: Number(row.sort_order),
     ageGroups: sortAges(ages.filter((a) => a.puzzle_id === row.id).map((a) => a.age_group)), content: fromJson(row.content),
   } }));
 }
@@ -302,29 +311,29 @@ async function writeAges(c, id, ageGroups) {
   await c.query('DELETE FROM puzzle_age_groups WHERE puzzle_id = ?', [id]);
   for (const g of ageGroups) await c.query('INSERT INTO puzzle_age_groups (puzzle_id, age_group) VALUES (?,?)', [id, g]);
 }
-/** p: { type, titleEn, titleGu, ageGroups, sortOrder?, content (parsed) }; without sortOrder it goes last in its type. */
+/** p: { type, difficulty?, titleEn, titleGu, ageGroups, sortOrder?, content (parsed) }; without difficulty: medium; without sortOrder it goes last in its type. */
 async function insertPuzzle(c, p, { adminId = null, status = 'draft', sample = false } = {}) {
   const order = p.sortOrder ?? Number((await c.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM puzzles WHERE type = ?', [p.type]))[0].n);
-  const r = await c.query('INSERT INTO puzzles (type, title_en, title_gu, status, sort_order, content, is_sample, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
-    [p.type, p.titleEn ?? null, p.titleGu ?? null, status, order, JSON.stringify(p.content), sample ? 1 : 0, adminId]);
+  const r = await c.query('INSERT INTO puzzles (type, difficulty, title_en, title_gu, status, sort_order, content, is_sample, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+    [p.type, p.difficulty ?? DEFAULT_DIFFICULTY, p.titleEn ?? null, p.titleGu ?? null, status, order, JSON.stringify(p.content), sample ? 1 : 0, adminId]);
   await writeAges(c, r.insertId, sortAges(p.ageGroups));
   return Number(r.insertId);
 }
 async function updatePuzzle(c, id, p, adminId) {
-  await c.query('UPDATE puzzles SET title_en = ?, title_gu = ?, sort_order = ?, content = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?',
-    [p.titleEn ?? null, p.titleGu ?? null, p.sortOrder, JSON.stringify(p.content), adminId, id]);
+  await c.query('UPDATE puzzles SET difficulty = ?, title_en = ?, title_gu = ?, sort_order = ?, content = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?',
+    [p.difficulty, p.titleEn ?? null, p.titleGu ?? null, p.sortOrder, JSON.stringify(p.content), adminId, id]);
   await writeAges(c, id, p.ageGroups);
 }
 
 const title = (r) => ({ en: r.title_en ?? null, gu: r.title_gu ?? null });
 const num = (v) => (v == null ? null : Number(v));
 const adminView = ({ row: r, p }) => ({
-  id: Number(r.id), type: r.type, title: title(r), status: r.status, ageGroups: p.ageGroups, sortOrder: p.sortOrder,
+  id: Number(r.id), type: r.type, difficulty: r.difficulty, title: title(r), status: r.status, ageGroups: p.ageGroups, sortOrder: p.sortOrder,
   content: HANDLERS[r.type]?.adminContent ? HANDLERS[r.type].adminContent(p.content) : p.content, sample: !!r.is_sample, publishProblems: publishProblems(p),
   createdBy: num(r.created_by), createdAt: r.created_at, updatedBy: num(r.updated_by), updatedAt: r.updated_at,
 });
 
 module.exports = {
-  TYPES, COMING_SOON, STATUSES, HANDLERS, PLAYABLE, WORDS, LETTERS, DIFFERENCES, RADIUS, MAX_WRONG_TAPS, IMAGE_FOLDER, JIGSAW_PIECES, gridOf, imagePaths, hasTitle, fromAdmin, removeImageIfUnused, lettersOf, wordKey, createSchema, patchSchema, parseContent, sortAges,
+  TYPES, COMING_SOON, STATUSES, DIFFICULTIES, HANDLERS, PLAYABLE, WORDS, LETTERS, DIFFERENCES, RADIUS, MAX_WRONG_TAPS, IMAGE_FOLDER, JIGSAW_PIECES, gridOf, piecesFor, imagePaths, hasTitle, fromAdmin, removeImageIfUnused, lettersOf, wordKey, createSchema, patchSchema, parseContent, sortAges,
   assertPublishable, fromJson, hydrate, loadPuzzle, insertPuzzle, updatePuzzle, title, adminView,
 };
