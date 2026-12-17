@@ -162,6 +162,37 @@ test('Sparks config: seconds per piece, pieces and rotation per age group (parti
   assert.equal((await complete(kid, before, { moves: 15 })).status, 200, 'a started puzzle keeps its pieces');
 });
 
+test('admin puzzles config: both roles read the piece settings; only a Full Admin changes them', async () => {
+  const A = bearer((await h.adminLogin(await h.makeAdmin('boss@example.org'))).token);
+  const E = bearer((await h.adminLogin(await h.makeAdmin('editor@example.org', 'content_editor'))).token);
+  const read = (auth) => api().get('/api/v1/admin/puzzles/config').set(auth);
+  const change = (auth, puzzleRules) => api().put('/api/v1/admin/sparks/config').set(auth).send({ puzzleRules });
+
+  const first = await read(E);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const { puzzleRules } = (await api().get('/api/v1/admin/sparks/config').set(A)).body;
+  const { minSecondsPerPiece, jigsawPieces, jigsawRotation } = puzzleRules;
+  assert.deepEqual(first.body, { puzzleRules: { minSecondsPerPiece, jigsawPieces, jigsawRotation } }, 'these three and nothing else');
+  assert.deepEqual(Object.keys(first.body.puzzleRules.jigsawPieces), AGE_GROUP_KEYS);
+
+  assert.equal((await change(A, { minSecondsPerPiece: 5, jigsawPieces: { [KID]: 25 }, jigsawRotation: { [KID]: true } })).status, 200);
+  for (const auth of [E, A]) {
+    const r = (await read(auth)).body.puzzleRules;
+    assert.deepEqual([r.minSecondsPerPiece, r.jigsawPieces[KID], r.jigsawRotation[KID]], [5, 25, true], 'the current values');
+  }
+
+  assert.equal((await change(E, { jigsawPieces: { [KID]: 4 } })).status, 403);
+  assert.equal((await api().get('/api/v1/admin/sparks/config').set(E)).status, 403, 'the Sparks settings stay closed');
+  for (const method of ['put', 'patch']) {
+    const r = await api()[method]('/api/v1/admin/puzzles/config').set(E).send({ puzzleRules: { minSecondsPerPiece: 1 } });
+    assert.ok([400, 404].includes(r.status), `${method}: ${r.status}`);
+  }
+  assert.equal((await read(E)).body.puzzleRules.minSecondsPerPiece, 5, 'nothing changed');
+  assert.equal((await read({})).status, 401);
+  const { kids: [kid] } = await family();
+  assert.equal((await read(kid.auth)).status, 401, 'not for players');
+});
+
 test('sessions: 60 minutes (configurable) for a Jigsaw, 30 for the other puzzles', async () => {
   const A = bearer((await h.adminLogin(await h.makeAdmin('boss@example.org'))).token);
   const id = await addPuzzle();

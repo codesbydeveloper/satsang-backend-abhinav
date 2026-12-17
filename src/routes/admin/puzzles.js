@@ -9,6 +9,7 @@ const { AGE_GROUP_KEYS } = require('../../utils/ageGroup');
 const { etDate } = require('../../utils/time');
 const P = require('../../utils/puzzles');
 const Q = require('../../utils/questions');
+const { getRules } = require('../../services/puzzles');
 
 // Puzzles admin (Milestone 3, contract 6.6). Full Admin + Content Editor, as the Question Bank; deleting is Full Admin
 // only and only for a draft (unpublish first). Every change is audited.
@@ -41,6 +42,13 @@ router.get('/', validate(z.object({
   const total = Number((await query(`SELECT COUNT(*) AS n FROM puzzles p WHERE ${where}`, params))[0].n);
   const rows = await query(`SELECT p.* FROM puzzles p WHERE ${where} ORDER BY p.type, p.sort_order, p.id LIMIT ? OFFSET ?`, [...params, f.pageSize, (f.page - 1) * f.pageSize]);
   res.json({ puzzles: (await P.hydrate(rows)).map(P.adminView), page: f.page, pageSize: f.pageSize, total });
+});
+
+// Read only, for the editor's piece preview: how a Jigsaw is cut per age group now. Changing it (and reading the Sparks
+// amounts) stays Full Admin only: PUT /admin/sparks/config. Must stay above /:id.
+router.get('/config', async (_req, res) => {
+  const { minSecondsPerPiece, jigsawPieces, jigsawRotation } = await getRules();
+  res.json({ puzzleRules: { minSecondsPerPiece, jigsawPieces, jigsawRotation } });
 });
 
 // ---------------------------------------------------------------- Featured puzzle of a day (America/New_York)

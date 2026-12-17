@@ -982,6 +982,9 @@ module.exports = {
     },
     '/admin/puzzles/{id}/unpublish': { post: op('Admin Puzzles', 'Back to draft (audited puzzle.unpublished)', {
       security: admin, parameters: [idParam], responses: { 200: ok('Unpublished', obj({ puzzle: ref('AdminPuzzle') })), ...errors(401, 403, 404, 409) } }) },
+    '/admin/puzzles/config': { get: op('Admin Puzzles', 'The Jigsaw piece settings, read only (Full Admin + Content Editor)', {
+      description: 'For the piece preview in the editor: the current pieces (medium; easy / hard = the next smaller / bigger allowed count) and rotation per age group, and the seconds per piece. Changing them is Full Admin only: PUT /admin/sparks/config (puzzleRules).',
+      security: admin, responses: { 200: ok('Config', obj({ puzzleRules: obj({ minSecondsPerPiece: int({ minimum: 0, maximum: 60, example: 2 }), jigsawPieces: ref('JigsawPieces'), jigsawRotation: ref('JigsawRotation') }, ['minSecondsPerPiece', 'jigsawPieces', 'jigsawRotation']) }, ['puzzleRules'])), ...errors(401, 403) } }) },
     '/admin/puzzles/featured': { get: op('Admin Puzzles', 'Featured puzzles by day (default: today, America/New_York, and later)', {
       security: admin, parameters: [{ name: 'from', in: 'query', schema: str({ format: 'date' }) }, { name: 'to', in: 'query', schema: str({ format: 'date' }) }],
       responses: { 200: ok('Featured', obj({ today: str({ format: 'date' }), featured: { type: 'array', items: ref('FeaturedPuzzle') } })), ...errors(400, 401, 403) } }) },

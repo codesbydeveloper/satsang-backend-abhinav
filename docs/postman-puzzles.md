@@ -129,6 +129,9 @@ curl -X PUT 'http://localhost:3000/api/v1/admin/puzzles/PUZZLE_ID/image' -H 'Aut
 # drafts only
 curl -X DELETE 'http://localhost:3000/api/v1/admin/puzzles/PUZZLE_ID/image' -H 'Authorization: Bearer ADMIN_TOKEN'
 
+# Full Admin + Content Editor, read only: { "puzzleRules": { minSecondsPerPiece, jigsawPieces, jigsawRotation } }, as they are now
+curl -X GET 'http://localhost:3000/api/v1/admin/puzzles/config' -H 'Authorization: Bearer ADMIN_TOKEN'
+
 # Full Admin: only the fields and age groups sent change. Pieces: 4, 6, 9, 12, 16, 20, 25, 30, 36, 42, 49, 56, 64, 72, 81, 90 or 100
 curl -X PUT 'http://localhost:3000/api/v1/admin/sparks/config' -H 'Authorization: Bearer ADMIN_TOKEN' -H 'Content-Type: application/json' -d '{"puzzleRules":{"minSecondsPerPiece":2,"jigsawSessionMinutes":60,"jigsawPieces":{"Shishu":9,"Vadil":25},"jigsawRotation":{"Bals/Balikas C":true}}}'
 ```
