@@ -15,7 +15,7 @@ const { QUIZ_SETTINGS, PUZZLE_SETTINGS, jigsawPiecesKey, jigsawRotationKey, writ
 const router = express.Router();
 router.use(requireAdmin, requireRole('full_admin'));
 
-// + quizRules: when a quiz earns its Sparks (minimum score, rewards per quiz group per day).
+// + quizRules: when a quiz earns its Sparks (minimum score, rewards per quiz group per day, % for a repeat) and its length.
 // + puzzleRules: when a puzzle does (fastest believable time, rewards per puzzle per day), the Featured bonus, and the
 //   Jigsaw pieces and rotation per age group.
 const configView = async () => ({ ...(await sparks.getRewardConfig()), quizRules: await quizzes.getRules(), puzzleRules: await puzzles.getRules() });
@@ -38,6 +38,8 @@ const putSchema = z.object({
   quizRules: z.object({
     minScorePercent: rule(QUIZ_SETTINGS.quiz_min_score_percent),
     rewardsPerGroupPerDay: rule(QUIZ_SETTINGS.quiz_rewards_per_group_per_day),
+    quizRepeatRewardPercent: rule(QUIZ_SETTINGS.quiz_repeat_reward_percent),
+    questionsPerQuiz: rule(QUIZ_SETTINGS.quiz_questions_per_quiz),
   }).refine((r) => Object.keys(r).length > 0, 'Send at least one rule').optional(),
   puzzleRules: z.object({
     minSecondsPerWord: rule(PUZZLE_SETTINGS.puzzle_min_seconds_per_word),
@@ -57,6 +59,8 @@ router.put('/config', validate(putSchema), async (req, res) => {
   const values = {};
   if (quizRules.minScorePercent !== undefined) values.quiz_min_score_percent = quizRules.minScorePercent;
   if (quizRules.rewardsPerGroupPerDay !== undefined) values.quiz_rewards_per_group_per_day = quizRules.rewardsPerGroupPerDay;
+  if (quizRules.quizRepeatRewardPercent !== undefined) values.quiz_repeat_reward_percent = quizRules.quizRepeatRewardPercent;
+  if (quizRules.questionsPerQuiz !== undefined) values.quiz_questions_per_quiz = quizRules.questionsPerQuiz;
   await writeSettings(values, req.admin.id, QUIZ_SETTINGS);
   const quizRulesChanged = Object.keys(quizRules).filter((k) => quizRules[k] !== before[k]).map((k) => ({ rule: k, from: before[k], to: quizRules[k] }));
   const puzzlesBefore = await puzzles.getRules();

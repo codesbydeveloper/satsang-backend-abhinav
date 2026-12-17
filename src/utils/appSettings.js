@@ -11,10 +11,12 @@ const REFERRAL_SETTINGS = {
   referral_max_per_referrer: { default: null, min: 1, max: 1000000, nullable: true },   // unlimited until Loyadham decides
 };
 
-/** When a quiz earns Sparks (Admin → Sparks config, quizRules). Defaults TO BE CONFIRMED BY LOYADHAM. */
+/** Quiz length and when a quiz earns Sparks (Admin → Sparks config, quizRules). Reward defaults TO BE CONFIRMED BY LOYADHAM. */
 const QUIZ_SETTINGS = {
   quiz_min_score_percent: { default: 50, min: 0, max: 100 },
   quiz_rewards_per_group_per_day: { default: 1, min: 1, max: 100 },
+  quiz_repeat_reward_percent: { default: 50, min: 0, max: 100 },   // of the full reward, once the group earned it before
+  quiz_questions_per_quiz: { default: 20, min: 5, max: 50 },       // contract 6.5: 20
 };
 
 /** When a puzzle earns Sparks (Admin → Sparks config, puzzleRules). Defaults TO BE CONFIRMED BY LOYADHAM. */

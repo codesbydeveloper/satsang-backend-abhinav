@@ -187,6 +187,8 @@ curl "http://localhost:3000/api/v1/questions/sample?mode=satsang&ageGroup=Bals/B
 
 ## App: quizzes (logged in, as the playing profile)
 
+Rewards, My Missed Questions and practice: `docs/postman-quizzes.md`.
+
 ```bash
 curl http://localhost:3000/api/v1/quizzes -H "Authorization: Bearer <childToken>"
 curl -X POST http://localhost:3000/api/v1/quizzes/1/start -H "Authorization: Bearer <childToken>"

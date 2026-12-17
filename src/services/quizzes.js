@@ -12,14 +12,25 @@ const sparks = require('./sparks');
  * Quizzes (Milestone 3, chunk 3.2): list, start, submit, for the profile that is playing. The server picks the
  * questions, keeps the answer key in the session and grades; this is the ONLY place that awards quiz Sparks.
  *
- * Sparks = rewardFor('quiz', age group) when the score reaches quiz_min_score_percent and the profile has had fewer
- * than quiz_rewards_per_group_per_day rewards for this group today (game day: America/New_York, as streaks).
+ * Length (contract 6.5): quiz_questions_per_quiz (20) random questions. A group with fewer usable ones is still played:
+ * the quiz is all of its questions, each once, and every next quiz reuses them.
+ *
+ * Sparks when the score reaches quiz_min_score_percent and the profile has had fewer than quiz_rewards_per_group_per_day
+ * rewards for this group today (game day: America/New_York, as streaks): the first time the group earns, the full
+ * rewardFor('quiz', age group); after that, on any day, quiz_repeat_reward_percent of it.
+ *
+ * My Missed Questions: what was answered wrong in a submitted quiz, until it is answered right in a quiz. Practice
+ * sessions (made from that list) are graded by the same submit but change nothing: no Sparks, rewards, referral, question
+ * stats or missed list.
  */
 const MIN_QUESTIONS = 5;
-const MAX_QUESTIONS = 10;
+const MAX_QUESTIONS = QUIZ_SETTINGS.quiz_questions_per_quiz.max;   // the most answers a submit can have
 const SESSION_MINUTES = 30;
 
-const rulesView = (s) => ({ minScorePercent: s.quiz_min_score_percent, rewardsPerGroupPerDay: s.quiz_rewards_per_group_per_day });
+const rulesView = (s) => ({
+  minScorePercent: s.quiz_min_score_percent, rewardsPerGroupPerDay: s.quiz_rewards_per_group_per_day,
+  quizRepeatRewardPercent: s.quiz_repeat_reward_percent, questionsPerQuiz: s.quiz_questions_per_quiz,
+});
 const getRules = async (c) => rulesView(await readSettings(QUIZ_SETTINGS, c));
 
 /**
@@ -48,19 +59,74 @@ async function list(profile, { mode = null } = {}, now = new Date()) {
   };
 }
 
-async function start(profile, groupId, now = new Date()) {
-  const rows = await query(`SELECT q.* ${USABLE} AND qg.quiz_group_id = ? ORDER BY RAND() LIMIT ?`, [effectiveAgeGroup(profile), groupId, MAX_QUESTIONS]);
-  if (rows.length < MIN_QUESTIONS) throw notFound('QUIZ_NOT_FOUND', 'This quiz is not available');
+/** Saves a session with the answer key of these question rows; returns what the app gets (no answers). */
+async function openSession(profile, rows, { groupId = null, practice = false }, now) {
   const picked = await Q.hydrate(rows);
   const key = picked.map(({ row, q }) => ({ id: Number(row.id), type: q.type, options: q.options, explanationEn: q.explanationEn, explanationGu: q.explanationGu }));
   const id = crypto.randomUUID();
   const expires = addMinutes(now, SESSION_MINUTES);
   // abandoned quizzes of this profile are not kept
   await query('DELETE FROM quiz_sessions WHERE profile_id = ? AND submitted_at IS NULL AND expires_at < ?', [profile.id, toSql(addMinutes(now, -24 * 60))]);
-  await query('INSERT INTO quiz_sessions (id, profile_id, quiz_group_id, questions, total, created_at, expires_at) VALUES (?,?,?,?,?,?,?)',
-    [id, profile.id, groupId, JSON.stringify(key), key.length, toSql(now), toSql(expires)]);
+  await query('INSERT INTO quiz_sessions (id, profile_id, quiz_group_id, practice, questions, total, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)',
+    [id, profile.id, groupId, practice ? 1 : 0, JSON.stringify(key), key.length, toSql(now), toSql(expires)]);
+  return { sessionId: id, expiresAt: toSql(expires), total: key.length, questions: picked.map(Q.appView) };
+}
+
+async function start(profile, groupId, now = new Date()) {
+  const { questionsPerQuiz } = await getRules();
+  const rows = await query(`SELECT q.* ${USABLE} AND qg.quiz_group_id = ? ORDER BY RAND() LIMIT ?`, [effectiveAgeGroup(profile), groupId, questionsPerQuiz]);
+  if (rows.length < MIN_QUESTIONS) throw notFound('QUIZ_NOT_FOUND', 'This quiz is not available');
+  const session = await openSession(profile, rows, { groupId }, now);
   const group = (await query('SELECT * FROM quiz_groups WHERE id = ?', [groupId]))[0];   // the quiz's group (a question may have several)
-  return { sessionId: id, quizGroup: Q.groupView(group), expiresAt: toSql(expires), total: key.length, questions: picked.map(Q.appView) };
+  return { ...session, quizGroup: Q.groupView(group) };
+}
+
+/**
+ * My Missed Questions that are still usable in the group they were missed in, for the profile's age group today: so
+ * never an unpublished question, and always one a quiz can ask again. Params: [ageGroup, profileId].
+ */
+const MISSED = `${USABLE} AND EXISTS (SELECT 1 FROM profile_missed_questions m
+  WHERE m.profile_id = ? AND m.question_id = q.id AND m.quiz_group_id = g.id)`;
+
+/** The list, last missed first, WITH the right answers and explanations (the question was already graded). */
+async function missed(profile, { page = 1, pageSize = 25 } = {}) {
+  const params = [effectiveAgeGroup(profile), profile.id];
+  const total = Number((await query(`SELECT COUNT(*) AS n ${MISSED}`, params))[0].n);
+  const rows = await query(`SELECT q.* ${MISSED} ORDER BY
+    (SELECT x.missed_at FROM profile_missed_questions x WHERE x.profile_id = ? AND x.question_id = q.id) DESC, q.id LIMIT ? OFFSET ?`,
+  [...params, profile.id, pageSize, (page - 1) * pageSize]);
+  const misses = rows.length ? await query(`SELECT m.question_id, m.missed_at, g.* FROM profile_missed_questions m JOIN quiz_groups g ON g.id = m.quiz_group_id
+    WHERE m.profile_id = ? AND m.question_id IN (?)`, [profile.id, rows.map((r) => r.id)]) : [];
+  return {
+    profileId: Number(profile.id), page, pageSize, total,
+    items: (await Q.hydrate(rows)).flatMap((h) => {
+      const m = misses.find((x) => Number(x.question_id) === Number(h.row.id));
+      if (!m) return [];   // answered right on another request between the two reads
+      const { id, type, difficulty, text, image, options } = Q.appView(h);
+      return [{ questionId: id, type, difficulty, text, image, options, ...answerView(h.q), quizGroup: Q.groupView(m), missedAt: m.missed_at }];
+    }),
+  };
+}
+
+/** Practice: up to questionsPerQuiz random missed questions, as a quiz (no answers); submitted at the same endpoint. */
+async function startPractice(profile, now = new Date()) {
+  const { questionsPerQuiz } = await getRules();
+  const rows = await query(`SELECT q.* ${MISSED} ORDER BY RAND() LIMIT ?`, [effectiveAgeGroup(profile), profile.id, questionsPerQuiz]);
+  if (!rows.length) throw notFound('NO_MISSED_QUESTIONS', 'There are no missed questions to practice');
+  return { ...(await openSession(profile, rows, { practice: true }, now)), practice: true, quizGroup: null };
+}
+
+/** The right answer (option ids and texts) and the explanation of a question, for after it was graded. */
+function answerView(q) {
+  const correctOptionIds = Q.correctIds(q);
+  return {
+    correctOptionIds,
+    correctAnswer: correctOptionIds.map((id) => {
+      const o = q.options.find((x) => x.id === id);
+      return { en: o.textEn ?? null, gu: o.textGu ?? null };
+    }),
+    explanation: { en: q.explanationEn ?? null, gu: q.explanationGu ?? null },
+  };
 }
 
 /** answers: [{ questionId, optionIds }]; a question left out counts as wrong. */
@@ -80,18 +146,20 @@ async function submit(profileId, sessionId, answers, now = new Date()) {
     if (extra !== undefined) throw badRequest('QUESTION_NOT_IN_QUIZ', `Question ${extra} is not part of this quiz`);
 
     const results = key.map((q) => {
-      const correctOptionIds = Q.correctIds(q);
       const yourOptionIds = given.get(q.id) || [];
-      return {
-        questionId: q.id, type: q.type, correct: Q.isRight(q, yourOptionIds), yourOptionIds, correctOptionIds,
-        correctAnswer: correctOptionIds.map((id) => {
-          const o = q.options.find((x) => x.id === id);
-          return { en: o.textEn ?? null, gu: o.textGu ?? null };
-        }),
-        explanation: { en: q.explanationEn ?? null, gu: q.explanationGu ?? null },
-      };
+      return { questionId: q.id, type: q.type, correct: Q.isRight(q, yourOptionIds), yourOptionIds, ...answerView(q) };
     });
     const correct = results.filter((r) => r.correct).length;
+    const reply = async (sparksEarned, reason) => ({
+      sessionId: s.id, practice: !!s.practice, quizGroupId: s.quiz_group_id == null ? null : Number(s.quiz_group_id),
+      score: { correct, total: key.length, percent: Math.round((correct / key.length) * 100) },
+      sparksEarned, reason, balance: await sparks.getBalance(profileId, c), results,
+    });
+
+    if (s.practice) {
+      await c.query('UPDATE quiz_sessions SET submitted_at = ?, quiz_day = ?, correct_count = ? WHERE id = ?', [toSql(now), etDate(now), correct, s.id]);
+      return reply(0, null);
+    }
 
     const rules = await getRules(c);
     const day = etDate(now);
@@ -101,18 +169,32 @@ async function submit(profileId, sessionId, answers, now = new Date()) {
     const completed = key.every((q) => (given.get(q.id) || []).some((id) => q.options.some((o) => o.id === id)));
     const firstCompleted = completed && !(await c.query('SELECT id FROM quiz_sessions WHERE profile_id = ? AND completed = 1 LIMIT 1', [profileId]))[0];
 
-    let reason = null;
+    let reason;
     let earned = 0;
     if (correct * 100 < rules.minScorePercent * key.length) reason = 'LOW_SCORE';
     else if (rewardsToday >= rules.rewardsPerGroupPerDay) reason = 'ALREADY_EARNED_TODAY';
     else {
-      earned = await sparks.rewardFor('quiz', effectiveAgeGroup(p));
+      const full = await sparks.rewardFor('quiz', effectiveAgeGroup(p));
+      // repeat = this group already earned its full reward, on any day (a low score before that does not use it up)
+      const repeat = !!(await c.query('SELECT id FROM quiz_sessions WHERE profile_id = ? AND quiz_group_id <=> ? AND rewarded = 1 LIMIT 1', [profileId, s.quiz_group_id]))[0];
+      earned = repeat ? Math.ceil((full * rules.quizRepeatRewardPercent) / 100) : full;
       if (!earned) reason = 'NO_REWARD_SET';
+      else reason = repeat ? 'REPEAT_REDUCED' : 'FULL';
     }
     if (earned) await sparks.credit({ profileId, amount: earned, type: 'quiz', transactionId: `quiz-${s.id}`, reference: `quiz-group:${s.quiz_group_id}` }, c);
     await c.query('UPDATE quiz_sessions SET submitted_at = ?, quiz_day = ?, correct_count = ?, completed = ?, rewarded = ?, sparks_earned = ? WHERE id = ?',
       [toSql(now), day, correct, completed ? 1 : 0, earned ? 1 : 0, earned, s.id]);
     if (firstCompleted) await referrals.onFirstQuizCompleted(profileId, c);   // the friend who referred this account gets their Sparks
+
+    // My Missed Questions: wrong (or left out) = on the list, with the latest date; right = off it
+    const idsOf = (right) => results.filter((r) => r.correct === right).map((r) => r.questionId);
+    if (idsOf(true).length) await c.query('DELETE FROM profile_missed_questions WHERE profile_id = ? AND question_id IN (?)', [profileId, idsOf(true)]);
+    if (idsOf(false).length && s.quiz_group_id != null) {
+      await c.query(`INSERT INTO profile_missed_questions (profile_id, question_id, quiz_group_id, missed_at)
+        SELECT ?, id, ?, ? FROM questions WHERE id IN (?) ORDER BY id
+        ON DUPLICATE KEY UPDATE quiz_group_id = VALUES(quiz_group_id), missed_at = VALUES(missed_at)`,
+      [profileId, s.quiz_group_id, toSql(now), idsOf(false)]);
+    }
 
     // Question stats (Admin Panel: times answered, % correct): each question once per submit, unanswered = wrong. Last,
     // and in id order, so these shared rows are locked briefly and never deadlock; a question deleted meanwhile is skipped.
@@ -123,12 +205,8 @@ async function submit(profileId, sessionId, answers, now = new Date()) {
       [r.correct ? 1 : 0, toSql(now), r.questionId]);
     }
 
-    return {
-      sessionId: s.id, quizGroupId: s.quiz_group_id == null ? null : Number(s.quiz_group_id),
-      score: { correct, total: key.length, percent: Math.round((correct / key.length) * 100) },
-      sparksEarned: earned, reason, balance: await sparks.getBalance(profileId, c), results,
-    };
+    return reply(earned, reason);
   });
 }
 
-module.exports = { MIN_QUESTIONS, MAX_QUESTIONS, SESSION_MINUTES, getRules, list, start, submit };
+module.exports = { MIN_QUESTIONS, MAX_QUESTIONS, SESSION_MINUTES, getRules, list, start, missed, startPractice, submit };

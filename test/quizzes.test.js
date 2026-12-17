@@ -121,15 +121,16 @@ test('GET /quizzes: groups with 5+ usable questions for the profile\'s age group
   assert.equal(area.body.error.code, 'PROFILE_NOT_ACTIVE');
 });
 
-test('start: at most 10 questions, 30 minutes, and never an answer or explanation', async () => {
+test('start: at most 20 questions, 30 minutes, and never an answer or explanation', async () => {
   const [g] = await groups();
-  await addQuestions(g, 14);
+  await addQuestions(g, 24);
   const { kids: [kid] } = await family();
   const r = await start(kid, g);
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.deepEqual(Object.keys(r.body).sort(), ['expiresAt', 'questions', 'quizGroup', 'sessionId', 'total']);
-  assert.equal(r.body.questions.length, 10);
-  assert.equal(new Set(r.body.questions.map((q) => q.id)).size, 10);
+  assert.equal(r.body.total, 20);
+  assert.equal(r.body.questions.length, 20);
+  assert.equal(new Set(r.body.questions.map((q) => q.id)).size, 20);
   assert.ok(Math.abs(Date.parse(r.body.expiresAt) - Date.now() - 30 * 60000) < 60000);
   for (const q of r.body.questions) {
     assert.deepEqual(Object.keys(q).sort(), ['difficulty', 'id', 'image', 'mode', 'modes', 'options', 'quizGroup', 'quizGroups', 'text', 'type']);
@@ -151,7 +152,8 @@ test('submit: every type graded, Sparks credited once, answers and explanations 
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.score, { correct: 8, total: 8, percent: 100 });
   assert.equal(r.body.sparksEarned, 20);
-  assert.equal(r.body.reason, null);
+  assert.equal(r.body.reason, 'FULL');
+  assert.equal(r.body.practice, false);
   assert.equal(r.body.balance.balance, before + 20);
   assert.equal(await balance(kid.id), before + 20);
   for (const x of r.body.results) {
@@ -237,7 +239,7 @@ test('low score: below 50% = 0 Sparks; exactly 50% earns', async () => {
   assert.deepEqual([low.score.percent, low.sparksEarned, low.reason], [40, 0, 'LOW_SCORE']);
   assert.equal((await list(kid)).body.quizzes[0].doneToday, false, 'a low score can be tried again');
   const half = await play(kid, g, 5);
-  assert.deepEqual([half.score.percent, half.sparksEarned, half.reason], [50, 20, null]);
+  assert.deepEqual([half.score.percent, half.sparksEarned, half.reason], [50, 20, 'FULL'], 'the low score did not use up the full reward');
 });
 
 test('Sparks once per quiz group, profile and game day', async () => {
@@ -253,11 +255,11 @@ test('Sparks once per quiz group, profile and game day', async () => {
   assert.equal(String((await h.query('SELECT quiz_day FROM quiz_sessions LIMIT 1'))[0].quiz_day), etDate());
 
   // two quizzes of one group submitted together: one reward
-  await h.query('UPDATE quiz_sessions SET quiz_day = quiz_day - INTERVAL 1 DAY');   // yesterday: earns again
+  await h.query('UPDATE quiz_sessions SET quiz_day = quiz_day - INTERVAL 1 DAY');   // yesterday: earns again, the repeat reward
   const [a, b] = [(await start(kid, g1)).body, (await start(kid, g1)).body];
   const [aa, bb] = [await answersFor(a, 5), await answersFor(b, 5)];
   const both = await Promise.all([submit(kid, a.sessionId, aa), submit(kid, b.sessionId, bb)]);
-  assert.deepEqual(both.map((r) => r.body.sparksEarned).sort((x, y) => x - y), [0, 20]);
+  assert.deepEqual(both.map((r) => r.body.sparksEarned).sort((x, y) => x - y), [0, 10]);
 });
 
 test('the day changes at midnight in New York (DST-aware, as streaks), not in UTC or DASHBOARD_TIMEZONE', async (t) => {
@@ -277,11 +279,11 @@ test('the day changes at midnight in New York (DST-aware, as streaks), not in UT
   assert.equal(await at('2026-12-07T18:00:00Z'), 20);   // 7 Dec 13:00 New York (23:30 in India)
   assert.equal(await at('2026-12-07T18:31:00Z'), 0);    // midnight in India: the same game day
   assert.equal(await at('2026-12-08T04:59:00Z'), 0);    // 7 Dec 23:59 New York (a new UTC day)
-  assert.equal(await at('2026-12-08T05:01:00Z'), 20);   // 8 Dec 00:01 New York
+  assert.equal(await at('2026-12-08T05:01:00Z'), 10);   // 8 Dec 00:01 New York (a repeat: 50%)
   // summer (UTC-4)
-  assert.equal(await at('2026-07-08T03:58:00Z'), 20);   // 7 Jul 23:58 New York
+  assert.equal(await at('2026-07-08T03:58:00Z'), 10);   // 7 Jul 23:58 New York
   assert.equal(await at('2026-07-08T03:59:00Z'), 0);
-  assert.equal(await at('2026-07-08T04:01:00Z'), 20);   // 8 Jul 00:01 New York
+  assert.equal(await at('2026-07-08T04:01:00Z'), 10);   // 8 Jul 00:01 New York
 });
 
 test('an admin edit during the quiz does not change the grading', async () => {
@@ -385,11 +387,12 @@ test('quiz rules in the Sparks config: defaults, change (audited), validation, e
   const A = bearer((await h.adminLogin(await h.makeAdmin('boss@example.org'))).token);
   const URL = '/api/v1/admin/sparks/config';
   const put = (b) => api().put(URL).set(A).send(b);
-  assert.deepEqual((await api().get(URL).set(A)).body.quizRules, { minScorePercent: 50, rewardsPerGroupPerDay: 1 });
-  for (const bad of [{}, { quizRules: {} }, { quizRules: { minScorePercent: 101 } }, { quizRules: { rewardsPerGroupPerDay: 0 } }]) assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
+  assert.deepEqual((await api().get(URL).set(A)).body.quizRules, { minScorePercent: 50, rewardsPerGroupPerDay: 1, quizRepeatRewardPercent: 50, questionsPerQuiz: 20 });
+  for (const bad of [{}, { quizRules: {} }, { quizRules: { minScorePercent: 101 } }, { quizRules: { rewardsPerGroupPerDay: 0 } }, { quizRules: { quizRepeatRewardPercent: 101 } },
+    { quizRules: { quizRepeatRewardPercent: -1 } }, { quizRules: { questionsPerQuiz: 4 } }, { quizRules: { questionsPerQuiz: 51 } }]) assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
   const r = await put({ quizRules: { minScorePercent: 80, rewardsPerGroupPerDay: 2 }, rewards: [{ activity: 'quiz', ageGroup: KID, sparks: 30 }] });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual(r.body.quizRules, { minScorePercent: 80, rewardsPerGroupPerDay: 2 });
+  assert.deepEqual(r.body.quizRules, { minScorePercent: 80, rewardsPerGroupPerDay: 2, quizRepeatRewardPercent: 50, questionsPerQuiz: 20 });
   assert.equal(r.body.quizRulesChanged.length, 2);
   const log = (await h.query("SELECT details FROM audit_log WHERE action = 'sparks.config_changed'"))[0].details;
   assert.equal((typeof log === 'string' ? JSON.parse(log) : log).quizRules.length, 2);
@@ -399,8 +402,182 @@ test('quiz rules in the Sparks config: defaults, change (audited), validation, e
   const { kids: [kid] } = await family();
   assert.equal((await play(kid, g, 7)).reason, 'LOW_SCORE');
   assert.equal((await play(kid, g, 8)).sparksEarned, 30);
-  assert.equal((await play(kid, g, 8)).sparksEarned, 30, 'twice a day now');
+  assert.deepEqual(await play(kid, g, 8).then((x) => [x.sparksEarned, x.reason]), [15, 'REPEAT_REDUCED'], 'twice a day now');
   assert.equal((await play(kid, g, 8)).reason, 'ALREADY_EARNED_TODAY');
+});
+
+test('a group with fewer than 20 usable questions: all of them, each once, reused in every quiz; the number is a rule', async () => {
+  const A = bearer((await h.adminLogin(await h.makeAdmin('boss@example.org'))).token);
+  const [g1, g2] = await groups();
+  const ids = await addQuestions(g1, 7);
+  await addQuestions(g1, 3, { ageGroups: [OLDER] });   // another age group: not in the pool
+  await addQuestions(g2, 24);                          // another group: not in the pool
+  const { kids: [kid] } = await family();
+  for (let i = 0; i < 2; i++) {
+    const s = (await start(kid, g1)).body;
+    assert.equal(s.total, 7);
+    assert.deepEqual(s.questions.map((q) => q.id).sort((a, b) => a - b), ids);
+  }
+  // all 20 of a long quiz can be submitted and earn
+  const r = await play(kid, g2, 20);
+  assert.deepEqual([r.score.total, r.score.percent, r.reason], [20, 100, 'FULL']);
+
+  const put = await api().put('/api/v1/admin/sparks/config').set(A).send({ quizRules: { questionsPerQuiz: 6 } });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  assert.equal((await start(kid, g1)).body.total, 6);
+});
+
+test('rewards: FULL once per group, then REPEAT_REDUCED on later days; the % is a Full Admin rule', async () => {
+  const A = bearer((await h.adminLogin(await h.makeAdmin('boss@example.org'))).token);
+  const E = bearer((await h.adminLogin(await h.makeAdmin('editor@example.org', 'content_editor'))).token);
+  const URL = '/api/v1/admin/sparks/config';
+  const percent = (n, who = A) => api().put(URL).set(who).send({ quizRules: { quizRepeatRewardPercent: n } });
+  const nextDay = () => h.query('UPDATE quiz_sessions SET quiz_day = quiz_day - INTERVAL 1 DAY WHERE quiz_day IS NOT NULL');
+  const [g1, g2] = await groups();
+  await addQuestions(g1, 6);
+  await addQuestions(g2, 6);
+  const { kids: [kid, sibling] } = await family([8, 8]);
+  const got = async (k, g, right = 6) => { const r = await play(k, g, right); return [r.sparksEarned, r.reason]; };
+
+  assert.deepEqual(await got(kid, g1, 2), [0, 'LOW_SCORE']);
+  assert.deepEqual(await got(kid, g1), [20, 'FULL']);
+  assert.deepEqual(await got(kid, g1), [0, 'ALREADY_EARNED_TODAY']);
+  await nextDay();
+  assert.deepEqual(await got(kid, g1, 2), [0, 'LOW_SCORE']);
+  assert.deepEqual(await got(kid, g1), [10, 'REPEAT_REDUCED']);
+  assert.deepEqual(await got(kid, g1), [0, 'ALREADY_EARNED_TODAY']);
+  assert.deepEqual(await got(kid, g2), [20, 'FULL'], 'another group');
+  assert.deepEqual(await got(sibling, g1), [20, 'FULL'], 'another child');
+  assert.deepEqual((await quizTx(kid.id)).map((t) => Number(t.amount)), [20, 10, 20]);
+
+  assert.equal((await percent(25, E)).status, 403);
+  const p = await percent(33);
+  assert.deepEqual(p.body.quizRulesChanged, [{ rule: 'quizRepeatRewardPercent', from: 50, to: 33 }]);
+  await nextDay();
+  assert.deepEqual(await got(kid, g1), [7, 'REPEAT_REDUCED'], '6.6 is rounded up');
+  await percent(0);
+  await nextDay();
+  assert.deepEqual(await got(kid, g1), [0, 'NO_REWARD_SET']);
+  // no reward set for the activity: nothing earned, so the full reward is still to come
+  await api().put(URL).set(A).send({ rewards: [{ activity: 'quiz', ageGroup: KID, sparks: 0 }] });
+  await nextDay();
+  assert.deepEqual(await got(sibling, g2), [0, 'NO_REWARD_SET']);
+  await api().put(URL).set(A).send({ rewards: [{ activity: 'quiz', ageGroup: KID, sparks: 20 }] });
+  assert.deepEqual(await got(sibling, g2), [20, 'FULL']);
+});
+
+const missed = (k, qs = '') => api().get(`/api/v1/me/missed-questions${qs}`).set(k.auth);
+const practice = (k) => api().post('/api/v1/me/missed-questions/practice/start').set(k.auth);
+const missedIds = async (k) => (await missed(k)).body.items.map((x) => x.questionId).sort((a, b) => a - b);
+
+test('missed questions: wrong and unanswered ones are listed with the answer, and leave when right in a later quiz', async () => {
+  const [g] = await groups();
+  await addQuestions(g, 8);
+  const { kids: [kid, sibling], parent } = await family([8, 8]);
+  assert.deepEqual((await missed(kid)).body, { profileId: kid.id, page: 1, pageSize: 25, total: 0, items: [] });
+
+  const s = (await start(kid, g)).body;
+  assert.equal((await missed(kid)).body.total, 0, 'starting is not answering');
+  const a = await answersFor(s, 5);                                  // 5 right, 3 wrong ...
+  await submit(kid, s.sessionId, a.slice(0, 7));                     // ... one of them left out
+  const wrong = a.slice(5).map((x) => x.questionId).sort((x, y) => x - y);
+  const r = await missed(kid);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.headers['cache-control'], 'no-store');
+  assert.equal(r.body.total, 3);
+  assert.deepEqual(await missedIds(kid), wrong);
+  for (const x of r.body.items) {
+    assert.deepEqual(Object.keys(x).sort(), ['correctAnswer', 'correctOptionIds', 'difficulty', 'explanation', 'image', 'missedAt', 'options', 'questionId', 'quizGroup', 'text', 'type']);
+    const { q } = await Q.loadQuestion(x.questionId);
+    assert.deepEqual(x.text, { en: q.textEn, gu: q.textGu });
+    assert.deepEqual(x.options.map((o) => o.id).sort(), q.options.map((o) => o.id).sort());
+    assert.match(x.options[0].text.gu, /^વિકલ્પ/);
+    assert.deepEqual(x.correctOptionIds, Q.correctIds(q));
+    assert.match(x.correctAnswer[0].en, /^Option/);
+    assert.deepEqual(x.explanation, { en: q.explanationEn, gu: q.explanationGu });
+    assert.deepEqual(x.quizGroup, { id: g, mode: 'satsang', name: { en: 'Sabha 1-10', gu: null }, type: 'sabha_range' });
+    assert.ok(Math.abs(Date.parse(x.missedAt) - Date.now()) < 60000, x.missedAt);
+  }
+
+  // pages, last missed first
+  await h.query('UPDATE profile_missed_questions SET missed_at = missed_at - INTERVAL 1 DAY WHERE question_id = ?', [wrong[0]]);
+  const p1 = (await missed(kid, '?pageSize=2')).body;
+  const p2 = (await missed(kid, '?pageSize=2&page=2')).body;
+  assert.deepEqual([p1.total, p1.items.length, p2.items.map((x) => x.questionId)], [3, 2, [wrong[0]]]);
+  assert.equal((await missed(kid, '?pageSize=101')).status, 400);
+
+  // own list only; login and a playing profile are needed
+  assert.equal((await missed(sibling)).body.total, 0);
+  assert.equal((await api().get('/api/v1/me/missed-questions')).status, 401);
+  assert.equal((await missed({ auth: parent.auth })).body.error.code, 'PROFILE_NOT_ACTIVE');
+  assert.equal((await practice({ auth: parent.auth })).status, 403);
+
+  // the next quiz: only wrong[0] wrong again (new date), the others right → off the list
+  const s2 = (await start(kid, g)).body;
+  const right = await answersFor(s2, 8);
+  const bad = await answersFor(s2, 0);
+  await submit(kid, s2.sessionId, right.map((x, i) => (x.questionId === wrong[0] ? bad[i] : x)));
+  const left = (await missed(kid)).body.items;
+  assert.deepEqual(left.map((x) => x.questionId), [wrong[0]]);
+  assert.ok(Math.abs(Date.parse(left[0].missedAt) - Date.now()) < 60000, 'the date of the last miss');
+  await play(kid, g, 8);
+  assert.equal((await missed(kid)).body.total, 0);
+});
+
+test('missed questions: only questions a quiz can still ask; deleted with the question or the profile', async () => {
+  const [g] = await groups();
+  const ids = await addQuestions(g, 6);
+  const { kids: [kid] } = await family();
+  await play(kid, g, 0);
+  assert.equal((await missed(kid)).body.total, 6);
+  await h.query("UPDATE questions SET status = 'archived' WHERE id = ?", [ids[0]]);
+  await h.query('UPDATE question_age_groups SET age_group = ? WHERE question_id = ?', [OLDER, ids[1]]);
+  await h.query('DELETE FROM questions WHERE id = ?', [ids[2]]);
+  assert.deepEqual(await missedIds(kid), ids.slice(3));
+  assert.deepEqual((await practice(kid)).body.questions.map((q) => q.id).sort((a, b) => a - b), ids.slice(3));
+  await h.query('UPDATE quiz_groups SET is_active = 0 WHERE id = ?', [g]);
+  assert.equal((await missed(kid)).body.total, 0);
+  assert.equal((await practice(kid)).status, 404);
+  assert.equal((await h.query('SELECT COUNT(*) AS n FROM profile_missed_questions'))[0].n, 5);
+  await h.query('DELETE FROM profiles WHERE id = ?', [kid.id]);
+  assert.equal((await h.query('SELECT COUNT(*) AS n FROM profile_missed_questions'))[0].n, 0);
+});
+
+test('practice: graded, but no Sparks, quiz reward, referral, stats or list change; once and only its owner', async (t) => {
+  const [g] = await groups();
+  await addQuestions(g, 8);
+  const { kids: [kid, sibling] } = await family([8, 8]);
+  const none = await practice(kid);
+  assert.deepEqual([none.status, none.body.error.code], [404, 'NO_MISSED_QUESTIONS']);
+
+  // an unfinished quiz, so the first COMPLETED quiz (referral) is still to come
+  const s = (await start(kid, g)).body;
+  await submit(kid, s.sessionId, (await answersFor(s, 2)).slice(0, 7));   // 2 right, 6 missed
+  const before = { ids: await missedIds(kid), balance: await balance(kid.id), stats: await h.query('SELECT * FROM question_stats ORDER BY question_id') };
+  assert.equal(before.ids.length, 6);
+
+  const hook = t.mock.method(referrals, 'onFirstQuizCompleted');
+  const r = await practice(kid);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.deepEqual(Object.keys(r.body).sort(), ['expiresAt', 'practice', 'questions', 'quizGroup', 'sessionId', 'total']);
+  assert.deepEqual([r.body.practice, r.body.quizGroup, r.body.total], [true, null, 6]);
+  assert.deepEqual(r.body.questions.map((q) => q.id).sort((a, b) => a - b), before.ids);
+  assert.doesNotMatch(JSON.stringify(r.body), /isCorrect|correct|explanation|SECRET|રહસ્ય/i);
+
+  const answers = await answersFor(r.body, 6);
+  assert.equal((await submit(sibling, r.body.sessionId, answers)).status, 404);
+  const done = await submit(kid, r.body.sessionId, answers);
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.deepEqual([done.body.practice, done.body.quizGroupId, done.body.score.percent, done.body.sparksEarned, done.body.reason], [true, null, 100, 0, null]);
+  assert.match(done.body.results[0].explanation.en, /^SECRET/);
+  assert.equal((await submit(kid, r.body.sessionId, answers)).body.error.code, 'QUIZ_ALREADY_SUBMITTED');
+
+  assert.deepEqual({ ids: await missedIds(kid), balance: await balance(kid.id), stats: await h.query('SELECT * FROM question_stats ORDER BY question_id') }, before);
+  assert.equal(hook.mock.callCount(), 0);
+  assert.equal((await list(kid)).body.quizzes[0].doneToday, false);
+  const quiz = await play(kid, g, 8);
+  assert.deepEqual([quiz.sparksEarned, quiz.reason], [20, 'FULL'], 'the full reward is still there after practice');
+  assert.equal(hook.mock.callCount(), 1);
 });
 
 test('start and submit are rate limited (60 a minute per IP, separately)', async (t) => {
@@ -420,4 +597,5 @@ test('start and submit are rate limited (60 a minute per IP, separately)', async
 test('/api-docs.json documents the quiz endpoints', async () => {
   const d = (await api().get('/api-docs.json')).body;
   assert.ok(d.paths['/quizzes'].get && d.paths['/quizzes/{groupId}/start'].post && d.paths['/quiz-sessions/{id}/submit'].post);
+  assert.ok(d.paths['/me/missed-questions'].get && d.paths['/me/missed-questions/practice/start'].post && d.components.schemas.MissedQuestion);
 });

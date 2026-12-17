@@ -262,7 +262,7 @@ test('puzzle rules in the Sparks config: defaults, change (audited), validation,
   const r = await put({ puzzleRules: { minSecondsPerWord: 0, rewardsPerPuzzlePerDay: 2, featuredBonus: 7 } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.puzzleRules, { minSecondsPerWord: 0, minSecondsPerDifference: 4, minSecondsPerPiece: 2, rewardsPerPuzzlePerDay: 2, featuredBonus: 7, ...JIGSAW_RULES });
-  assert.deepEqual(r.body.quizRules, { minScorePercent: 50, rewardsPerGroupPerDay: 1 });
+  assert.deepEqual(r.body.quizRules, { minScorePercent: 50, rewardsPerGroupPerDay: 1, quizRepeatRewardPercent: 50, questionsPerQuiz: 20 });
   const log = P.fromJson((await h.query("SELECT details FROM audit_log WHERE action = 'sparks.config_changed'"))[0].details);
   assert.equal(log.puzzleRules.length, 3);
 

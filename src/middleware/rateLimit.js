@@ -13,7 +13,7 @@ module.exports = {
   testing,
   // Question Bank, quizzes and puzzles: per IP, each endpoint separately
   questionsSampleLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),   // GET /questions/sample
-  quizStartLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),         // POST /quizzes/:groupId/start
+  quizStartLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),         // POST /quizzes/:groupId/start, /me/missed-questions/practice/start
   quizSubmitLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),        // POST /quiz-sessions/:id/submit
   puzzleStartLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),       // POST /puzzles/:id/start
   puzzleCompleteLimiter: make(60 * 1000, 60, 'RATE_LIMITED', { testable: true }),    // POST /puzzle-sessions/:id/complete

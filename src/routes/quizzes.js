@@ -26,6 +26,19 @@ router.post('/quizzes/:groupId/start', quizStartLimiter, requireAuth, validate(z
   res.status(201).set('Cache-Control', 'no-store').json(await quizzes.start(p, req.validated.params.groupId));
 });
 
+// My Missed Questions (contract 6.5) and practice from them
+router.get('/me/missed-questions', requireAuth, validate(z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+}), 'query'), async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await quizzes.missed(await playing(req), req.validated.query));
+});
+
+router.post('/me/missed-questions/practice/start', quizStartLimiter, requireAuth, async (req, res) => {
+  const p = await playing(req);
+  res.status(201).set('Cache-Control', 'no-store').json(await quizzes.startPractice(p));
+});
+
 router.post('/quiz-sessions/:id/submit', quizSubmitLimiter, requireAuth, validate(z.object({ id: z.string().uuid() }), 'params'), validate(z.object({
   answers: z.array(z.object({
     questionId: z.number().int().positive(),

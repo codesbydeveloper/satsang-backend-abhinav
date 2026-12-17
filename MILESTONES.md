@@ -84,6 +84,9 @@
 - [ ] Puzzle difficulty in the Admin Panel and in the app
 - [ ] Puzzles: Jigsaw in the Admin Panel (editor, rules per age group) and in the app
 - [x] 3.2 Quiz play backend (migrations 029, 030): `GET /quizzes`, `POST /quizzes/:groupId/start`, `POST /quiz-sessions/:id/submit` (server graded; Sparks from 50 %, once per quiz group per game day (America/New_York), both in `/admin/sparks/config` `quizRules`; first quiz with every question answered qualifies the referral). `POST /me/explore-import` no longer trusts Sparks entries.
+- [x] Quiz gaps against the contract, backend (contract 6.5, migration 041): 20 questions per quiz (`quizRules.questionsPerQuiz`; a group with fewer usable questions gives all of them, each once, and reuses them in every quiz; at least 5 to show a group); My Missed Questions (`GET /me/missed-questions`, practice with `POST /me/missed-questions/practice/start`); full reward the first time a quiz group earns, then `quizRules.quizRepeatRewardPercent` (default 50 %, to be confirmed by Loyadham), reason `FULL` / `REPEAT_REDUCED`; Swagger + `docs/postman-quizzes.md`; tests in `test/quizzes.test.js`
+- [ ] TODO (needs Learn): progressive quiz unlock by Sabha completion, with an admin override (contract 6.4, 6.5)
+- [ ] Quiz gaps in the Admin Panel (quiz length, repeat %) and in the app (My Missed Questions, practice, reasons `FULL` / `REPEAT_REDUCED`)
 - [ ] Load Loyadham's question bank (200–350 questions) and the question pictures; remove the samples
 - [ ] Admin Panel Question Bank section; Quizzes, Learn, Puzzles and Bhakti Blast (later 3.x chunks); encrypted offline question pack (later chunk)
 
