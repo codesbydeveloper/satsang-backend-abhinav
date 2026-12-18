@@ -13,6 +13,7 @@ const { AGE_GROUP_KEYS } = require('../../utils/ageGroup');
 const { readSheet } = require('../../utils/sheetReader');
 const Q = require('../../utils/questions');
 const I = require('../../utils/questionImport');
+const quizzes = require('../../services/quizzes');
 
 // Question Bank admin (Milestone 3, chunk 3.1A, contract 6.5). Full Admin + Content Editor; deleting a question is
 // Full Admin only (and only a draft is really deleted: a published / archived question is archived instead, so stats
@@ -91,9 +92,15 @@ router.get('/counts', validate(z.object({ useIn: z.enum(['quizzes', 'games']).op
   res.json(await Q.counts({ useIn: req.validated.query.useIn }));
 });
 
-// The text limits for the editor's live counters (characters = Unicode code points after NFC: [...s.normalize('NFC')].length).
-router.get('/config', (_req, res) => {
-  res.json({ limits: { questionMax: Q.MAX.text, optionMax: Q.MAX.option, explanationMax: Q.MAX.explanation } });
+// The text limits for the editor's live counters (characters = Unicode code points after NFC: [...s.normalize('NFC')].length),
+// and, read only, the quiz length and repeat % (the same saved settings as GET /admin/sparks/config, read the same way).
+// Changing them (and reading the Sparks amounts) stays Full Admin only: PUT /admin/sparks/config.
+router.get('/config', async (_req, res) => {
+  const { questionsPerQuiz, quizRepeatRewardPercent } = await quizzes.getRules();
+  res.json({
+    limits: { questionMax: Q.MAX.text, optionMax: Q.MAX.option, explanationMax: Q.MAX.explanation },
+    quizRules: { questionsPerQuiz, quizRepeatRewardPercent },
+  });
 });
 
 router.get('/template', validate(z.object({ format: z.enum(['xlsx', 'csv']).default('xlsx') }), 'query'), async (req, res) => {

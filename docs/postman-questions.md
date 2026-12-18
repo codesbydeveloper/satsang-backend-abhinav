@@ -120,7 +120,17 @@ code points after NFC. Explanations keep their limit (2000). The limits are in `
 ```bash
 # for live counters (Full Admin + Content Editor); count with [...text.normalize('NFC').trim()].length
 curl http://localhost:3000/api/v1/admin/questions/config -H "Authorization: Bearer <adminToken>"
-# { "limits": { "questionMax": 120, "optionMax": 75, "explanationMax": 2000 } }
+# { "limits": { "questionMax": 120, "optionMax": 75, "explanationMax": 2000 },
+#   "quizRules": { "questionsPerQuiz": 20, "quizRepeatRewardPercent": 50 } }
+```
+
+`quizRules` (18 Dec 2026) lets a Content Editor see the quiz length and the repeat reward % (for example, to know how many
+questions a group needs). They are the same saved values as `GET /admin/sparks/config` (defaults 20 and 50) and are read only
+here: only a Full Admin changes them, with `PUT /admin/sparks/config`. A Content Editor gets 403 there.
+
+```bash
+# Full Admin: change them; GET /admin/questions/config shows the new values at once
+curl -X PUT 'http://localhost:3000/api/v1/admin/sparks/config' -H 'Authorization: Bearer ADMIN_TOKEN' -H 'Content-Type: application/json' -d '{"quizRules":{"questionsPerQuiz":25,"quizRepeatRewardPercent":40}}'
 ```
 
 Create, edit, publish and duplicate answer 400 `QUESTION_INVALID` with one entry per text that is too long:

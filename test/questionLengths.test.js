@@ -72,13 +72,41 @@ test('admin: exactly 120 / 75 is saved and published, 121 / 76 is refused with a
 test('admin config: the limits, for both roles; the DB columns are wide enough', async () => {
   for (const [role, email] of [['full_admin', 'boss@example.org'], ['content_editor', 'editor@example.org']]) {
     const r = await api().get(`${URL}/config`).set(await admin(role, email));
-    assert.deepEqual([r.status, r.body], [200, { limits: { questionMax: 120, optionMax: 75, explanationMax: 2000 } }]);
+    assert.deepEqual([r.status, r.body], [200, { limits: { questionMax: 120, optionMax: 75, explanationMax: 2000 }, quizRules: { questionsPerQuiz: 20, quizRepeatRewardPercent: 50 } }]);
   }
   assert.equal((await api().get(`${URL}/config`)).status, 401);
   const cols = await h.query(`SELECT TABLE_NAME AS t, CHARACTER_MAXIMUM_LENGTH AS n, CHARACTER_SET_NAME AS cs FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('questions', 'question_options') AND COLUMN_NAME IN ('text_en', 'text_gu')`);
   assert.equal(cols.length, 4);
   for (const c of cols) assert.ok(c.cs === 'utf8mb4' && Number(c.n) >= (c.t === 'questions' ? 120 : 75), JSON.stringify(c));
+});
+
+test('admin config: quizRules read only for both roles, from the saved Sparks settings; editing stays Full Admin', async () => {
+  const A = await admin();
+  const E = await admin('content_editor', 'editor@example.org');
+  const read = async (auth) => (await api().get(`${URL}/config`).set(auth)).body;
+  const sparksRules = async () => (await api().get('/api/v1/admin/sparks/config').set(A)).body.quizRules;
+  const change = (auth, quizRules) => api().put('/api/v1/admin/sparks/config').set(auth).send({ quizRules });
+
+  // the defaults, the same for both roles and the same as the Sparks config
+  const editor = await read(E);
+  assert.deepEqual(editor.quizRules, { questionsPerQuiz: 20, quizRepeatRewardPercent: 50 });
+  assert.deepEqual((await read(A)).quizRules, editor.quizRules);
+  const s = await sparksRules();
+  assert.deepEqual(editor.quizRules, { questionsPerQuiz: s.questionsPerQuiz, quizRepeatRewardPercent: s.quizRepeatRewardPercent });
+  assert.deepEqual(editor.limits, { questionMax: 120, optionMax: 75, explanationMax: 2000 }, 'the limits are unchanged');
+
+  // a Full Admin changes them: both roles see the new values at once
+  const put = await change(A, { questionsPerQuiz: 25, quizRepeatRewardPercent: 40 });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  for (const auth of [E, A]) assert.deepEqual((await read(auth)).quizRules, { questionsPerQuiz: 25, quizRepeatRewardPercent: 40 });
+
+  // a Content Editor still cannot change (or read) the Sparks settings
+  const denied = await change(E, { questionsPerQuiz: 30 });
+  assert.equal(denied.status, 403, JSON.stringify(denied.body));
+  assert.equal((await api().get('/api/v1/admin/sparks/config').set(E)).status, 403);
+  assert.deepEqual((await read(E)).quizRules, { questionsPerQuiz: 25, quizRepeatRewardPercent: 40 }, 'nothing changed');
+  assert.equal((await sparksRules()).questionsPerQuiz, 25);
 });
 
 const csv = (columns, rows) => Buffer.from([columns.map((c) => c.header), ...rows.map((r) => columns.map((c) => r[c.key] ?? ''))]

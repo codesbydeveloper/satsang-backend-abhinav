@@ -123,6 +123,12 @@ curl -X GET 'http://localhost:3000/api/v1/me/missed-questions?page=1&pageSize=25
 
 ## Admin: quiz rules (Full Admin only; audited `sparks.config_changed`)
 
+Content Editors can read `questionsPerQuiz` and `quizRepeatRewardPercent` (not change them) in `GET /admin/questions/config`:
+
+```bash
+curl -X GET 'http://localhost:3000/api/v1/admin/questions/config' -H 'Authorization: Bearer EDITOR_TOKEN'
+```
+
 ```bash
 curl -X GET 'http://localhost:3000/api/v1/admin/sparks/config' -H 'Authorization: Bearer ADMIN_TOKEN'
 
