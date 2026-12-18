@@ -543,7 +543,7 @@ test('missed questions: only questions a quiz can still ask; deleted with the qu
   assert.equal((await h.query('SELECT COUNT(*) AS n FROM profile_missed_questions'))[0].n, 0);
 });
 
-test('practice: graded, but no Sparks, quiz reward, referral, stats or list change; once and only its owner', async (t) => {
+test('practice: graded, but no Sparks, quiz reward, referral or stats change; once and only its owner', async (t) => {
   const [g] = await groups();
   await addQuestions(g, 8);
   const { kids: [kid, sibling] } = await family([8, 8]);
@@ -569,15 +569,79 @@ test('practice: graded, but no Sparks, quiz reward, referral, stats or list chan
   const done = await submit(kid, r.body.sessionId, answers);
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.deepEqual([done.body.practice, done.body.quizGroupId, done.body.score.percent, done.body.sparksEarned, done.body.reason], [true, null, 100, 0, null]);
+  assert.deepEqual([done.body.removedFromMissed, done.body.missedRemaining], [6, 0]);
   assert.match(done.body.results[0].explanation.en, /^SECRET/);
   assert.equal((await submit(kid, r.body.sessionId, answers)).body.error.code, 'QUIZ_ALREADY_SUBMITTED');
 
-  assert.deepEqual({ ids: await missedIds(kid), balance: await balance(kid.id), stats: await h.query('SELECT * FROM question_stats ORDER BY question_id') }, before);
+  assert.deepEqual({ balance: await balance(kid.id), stats: await h.query('SELECT * FROM question_stats ORDER BY question_id') }, { balance: before.balance, stats: before.stats });
+  assert.deepEqual(await missedIds(kid), [], 'all answered right: the list is empty');
   assert.equal(hook.mock.callCount(), 0);
   assert.equal((await list(kid)).body.quizzes[0].doneToday, false);
   const quiz = await play(kid, g, 8);
   assert.deepEqual([quiz.sparksEarned, quiz.reason], [20, 'FULL'], 'the full reward is still there after practice');
   assert.equal(hook.mock.callCount(), 1);
+});
+
+test('practice cleans up My Missed Questions: right = removed, wrong = stays (new date), 0 Sparks, own profile only', async () => {
+  const [g] = await groups();
+  await addQuestions(g, 8);
+  const { kids: [kid, sibling] } = await family([8, 8]);
+  await play(kid, g, 0);                                   // kid: all 8 missed, and the day's quiz reward is still open
+  await play(sibling, g, 0);                               // sibling: the same 8 missed
+  const listOf = async (k) => (await missed(k)).body.items.map((x) => [x.questionId, x.missedAt]).sort((a, b) => a[0] - b[0]);
+  const siblingBefore = await listOf(sibling);
+  assert.equal(siblingBefore.length, 8);
+  await h.query('UPDATE profile_missed_questions SET missed_at = missed_at - INTERVAL 2 DAY WHERE profile_id = ?', [kid.id]);
+  const balanceBefore = await balance(kid.id);
+
+  const r = (await practice(kid)).body;
+  const answers = await answersFor(r, 3);                  // first 3 right, the other 5 wrong
+  const rightIds = answers.slice(0, 3).map((a) => a.questionId).sort((a, b) => a - b);
+  const wrongIds = answers.slice(3).map((a) => a.questionId).sort((a, b) => a - b);
+  const done = await submit(kid, r.sessionId, answers);
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.removedFromMissed, 3);
+  assert.equal(done.body.missedRemaining, 5);
+  assert.deepEqual([done.body.sparksEarned, done.body.reason], [0, null]);
+  assert.equal(await balance(kid.id), balanceBefore, 'practice gives 0 Sparks');
+  assert.equal((await quizTx(kid.id)).length, 0);
+
+  // right answers are gone, wrong ones stay with the date of this practice
+  const left = (await missed(kid)).body;
+  assert.deepEqual(left.items.map((x) => x.questionId).sort((a, b) => a - b), wrongIds);
+  assert.equal(left.total, done.body.missedRemaining);
+  for (const x of left.items) assert.ok(Math.abs(Date.parse(x.missedAt) - Date.now()) < 60000, x.missedAt);
+  for (const id of rightIds) assert.ok(!wrongIds.includes(id));
+
+  // the other profile's list is untouched (same questions, same dates)
+  assert.deepEqual(await listOf(sibling), siblingBefore);
+
+  // the daily quiz reward is still there after practice
+  const quiz = await play(kid, g, 8);
+  assert.deepEqual([quiz.sparksEarned, quiz.reason], [20, 'FULL']);
+  assert.equal((await missed(kid)).body.total, 0, 'right in a normal quiz: removed too');
+  assert.equal((await missed(sibling)).body.total, 8);
+
+  // a practice all wrong: nothing removed, all stay
+  await play(kid, g, 0);
+  const p2 = (await practice(kid)).body;
+  const allWrong = await submit(kid, p2.sessionId, await answersFor(p2, 0));
+  assert.deepEqual([allWrong.body.removedFromMissed, allWrong.body.missedRemaining], [0, 8]);
+  assert.equal((await missed(kid)).body.total, 8);
+});
+
+test('a normal quiz removes a missed question answered right and keeps the others', async () => {
+  const [g] = await groups();
+  await addQuestions(g, 5);
+  const { kids: [kid] } = await family();
+  await play(kid, g, 0);
+  assert.equal((await missed(kid)).body.total, 5);
+  const s = (await start(kid, g)).body;
+  const answers = await answersFor(s, 2);
+  const done = await submit(kid, s.sessionId, answers);
+  assert.equal(done.body.practice, false);
+  assert.equal(done.body.removedFromMissed, undefined, 'the normal submit response is unchanged');
+  assert.deepEqual(await missedIds(kid), answers.slice(2).map((a) => a.questionId).sort((a, b) => a - b));
 });
 
 test('start and submit are rate limited (60 a minute per IP, separately)', async (t) => {

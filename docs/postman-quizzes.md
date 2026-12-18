@@ -51,7 +51,7 @@ curl -X GET 'http://localhost:3000/api/v1/me/missed-questions?page=1&pageSize=25
 ```
 
 - Last missed first. A question missed again keeps one entry with the new date.
-- A question leaves the list when it is answered right in a later **quiz** (not in practice).
+- A question leaves the list when it is answered right in a later quiz **or practice**.
 - Only questions a quiz can still ask are shown: published, for the profile's age group, in the active group they were missed in.
 - The list starts empty: quizzes submitted before migration 041 did not keep the answers.
 
@@ -64,8 +64,62 @@ curl -X POST 'http://localhost:3000/api/v1/quiz-sessions/SESSION_ID/submit' -H '
 ```
 
 The start looks like a quiz start with `practice: true` and `quizGroup: null`: up to `questionsPerQuiz` random missed questions;
-404 `NO_MISSED_QUESTIONS` when the list is empty. It is submitted like a quiz (score, right answers, explanations) and changes
-nothing else: no Sparks, quiz reward, referral, question stats or missed list.
+404 `NO_MISSED_QUESTIONS` when the list is empty. It is submitted like a quiz (score, right answers, explanations) and
+cleans up the playing profile's missed list:
+
+- answered **right** → removed from the list;
+- answered **wrong** or left out → stays, with `missedAt` set to now; practice never adds a question;
+- **no** Sparks (`sparksEarned: 0`, `reason: null`), and no effect on the daily quiz reward, referral or question stats;
+- only this profile's list changes, never another profile's (a sibling's list is separate).
+
+The practice submit response also has `removedFromMissed` (questions removed by this practice) and `missedRemaining`
+(what `GET /me/missed-questions` now gives as `total`). A normal quiz submit response does not have these two fields.
+
+```json
+{ "sessionId": "SESSION_ID", "practice": true, "quizGroupId": null, "score": { "correct": 3, "total": 8, "percent": 38 },
+  "sparksEarned": 0, "reason": null, "balance": { "…": "…" }, "results": [ "…" ],
+  "removedFromMissed": 3, "missedRemaining": 5 }
+```
+
+### The whole flow, step by step
+
+1. Log in as the parent (adult account). Copy `accessToken` from the response.
+
+```bash
+curl -X POST 'http://localhost:3000/api/v1/auth/login' -H 'Content-Type: application/json' -d '{"email":"parent@example.org","password":"Secret123"}'
+```
+
+2. Play as the child: choose the child profile (no PIN needed to choose a child). Copy the new `accessToken`: that is `CHILD_TOKEN`.
+
+```bash
+curl -X POST 'http://localhost:3000/api/v1/me/active-profile' -H 'Authorization: Bearer PARENT_TOKEN' -H 'Content-Type: application/json' -d '{"profileId":7}'
+```
+
+3. Get the missed questions (note `total` and the `questionId`s; `correctOptionIds` tells you the right answers).
+
+```bash
+curl -X GET 'http://localhost:3000/api/v1/me/missed-questions?page=1&pageSize=25' -H 'Authorization: Bearer CHILD_TOKEN'
+```
+
+4. Start a practice. Copy `sessionId` (as `SESSION_ID`) and the question and option ids.
+
+```bash
+curl -X POST 'http://localhost:3000/api/v1/me/missed-questions/practice/start' -H 'Authorization: Bearer CHILD_TOKEN'
+```
+
+5. Submit the practice: here question 4 right (option 12) and question 9 wrong (option 21).
+
+```bash
+curl -X POST 'http://localhost:3000/api/v1/quiz-sessions/SESSION_ID/submit' -H 'Authorization: Bearer CHILD_TOKEN' -H 'Content-Type: application/json' -d '{"answers":[{"questionId":4,"optionIds":[12]},{"questionId":9,"optionIds":[21]}]}'
+```
+
+Check: `sparksEarned` is 0, `removedFromMissed` counts the right answers, `missedRemaining` the rest.
+
+6. Get the missed questions again: question 4 is gone, question 9 is still there with a new `missedAt`, and `total` equals `missedRemaining`.
+
+```bash
+curl -X GET 'http://localhost:3000/api/v1/me/missed-questions?page=1&pageSize=25' -H 'Authorization: Bearer CHILD_TOKEN'
+```
 
 ## Admin: quiz rules (Full Admin only; audited `sparks.config_changed`)
 

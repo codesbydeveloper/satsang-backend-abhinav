@@ -19,9 +19,9 @@ const sparks = require('./sparks');
  * rewards for this group today (game day: America/New_York, as streaks): the first time the group earns, the full
  * rewardFor('quiz', age group); after that, on any day, quiz_repeat_reward_percent of it.
  *
- * My Missed Questions: what was answered wrong in a submitted quiz, until it is answered right in a quiz. Practice
- * sessions (made from that list) are graded by the same submit but change nothing: no Sparks, rewards, referral, question
- * stats or missed list.
+ * My Missed Questions: what was answered wrong in a submitted quiz, until it is answered right in a quiz or a practice.
+ * Practice sessions (made from that list) are graded by the same submit and only clean up the list (right = off it,
+ * wrong = stays with a new date): no Sparks, rewards, referral or question stats.
  */
 const MIN_QUESTIONS = 5;
 const MAX_QUESTIONS = QUIZ_SETTINGS.quiz_questions_per_quiz.max;   // the most answers a submit can have
@@ -158,7 +158,15 @@ async function submit(profileId, sessionId, answers, now = new Date()) {
 
     if (s.practice) {
       await c.query('UPDATE quiz_sessions SET submitted_at = ?, quiz_day = ?, correct_count = ? WHERE id = ?', [toSql(now), etDate(now), correct, s.id]);
-      return reply(0, null);
+      // Practice cleans up the list of THIS profile only: right = off it; wrong (or left out) = stays, with the latest
+      // date. It never adds a question (a practice question is already on the list, or was answered right meanwhile).
+      const right = results.filter((r) => r.correct).map((r) => r.questionId);
+      const wrong = results.filter((r) => !r.correct).map((r) => r.questionId);
+      const removed = right.length
+        ? (await c.query('DELETE FROM profile_missed_questions WHERE profile_id = ? AND question_id IN (?)', [profileId, right])).affectedRows : 0;
+      if (wrong.length) await c.query('UPDATE profile_missed_questions SET missed_at = ? WHERE profile_id = ? AND question_id IN (?)', [toSql(now), profileId, wrong]);
+      const remaining = Number((await c.query(`SELECT COUNT(*) AS n ${MISSED}`, [effectiveAgeGroup(p), profileId]))[0].n);
+      return { ...(await reply(0, null)), removedFromMissed: removed, missedRemaining: remaining };
     }
 
     const rules = await getRules(c);
