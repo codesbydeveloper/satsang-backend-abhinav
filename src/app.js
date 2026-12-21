@@ -44,7 +44,7 @@ function createApp() {
     setHeaders: (res) => res.set('Cross-Origin-Resource-Policy', 'cross-origin'),
   }));
 
-  // Uploaded media (music, jingle, Dress Up images). File names are content hashes, so a URL never changes content: cache for a year.
+  // Uploaded media (music, jingle, Dress Up images, Learn PDFs). File names are content hashes, so a URL never changes content: cache for a year.
   app.use('/media', express.static(config.mediaDir, {
     maxAge: '365d', immutable: true, index: false, dotfiles: 'ignore', fallthrough: true, redirect: false,
     setHeaders: (res) => res.set('Cross-Origin-Resource-Policy', 'cross-origin'),
@@ -57,6 +57,7 @@ function createApp() {
   api.use(require('./routes/questions'));      // /quiz-groups, /questions/sample
   api.use(require('./routes/quizzes'));        // /quizzes, /quiz-sessions
   api.use(require('./routes/puzzles'));        // /puzzles, /puzzle-sessions
+  api.use(require('./routes/learn'));          // /learn/sanatan-pdfs
   api.use('/auth', require('./routes/auth'));
   api.use('/me', require('./routes/account'));
   api.use('/profiles', require('./routes/profiles'));
@@ -80,6 +81,7 @@ function createApp() {
   api.use('/admin/questions', require('./routes/admin/questions'));
   api.use('/admin/quiz-groups', require('./routes/admin/quizGroups'));
   api.use('/admin/puzzles', require('./routes/admin/puzzles'));
+  api.use('/admin/learn/sanatan-pdfs', require('./routes/admin/learnPdfs'));
   app.use('/api/v1', api);
 
   app.get('/api-docs.json', (_req, res) => res.json(openapi));

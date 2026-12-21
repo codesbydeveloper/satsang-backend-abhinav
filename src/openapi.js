@@ -38,7 +38,7 @@ module.exports = {
   },
   servers: [{ url: '/api/v1' }],
   tags: [
-    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Admin Dress Up' }, { name: 'Questions' }, { name: 'Quizzes' }, { name: 'Puzzles' }, { name: 'Admin Questions' }, { name: 'Admin Puzzles' }, { name: 'Parent PIN' },
+    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Admin Dress Up' }, { name: 'Questions' }, { name: 'Quizzes' }, { name: 'Puzzles' }, { name: 'Learn' }, { name: 'Admin Questions' }, { name: 'Admin Puzzles' }, { name: 'Admin Learn' }, { name: 'Parent PIN' },
     { name: 'Admin Auth' }, { name: 'Admin Management' }, { name: 'Admin Users' }, { name: 'Admin Moderation' }, { name: 'Admin Audit' }, { name: 'Admin Dashboard' }, { name: 'Admin Deletion Requests' }, { name: 'Referrals' }, { name: 'Admin Referrals' }, { name: 'Export' },
   ],
   components: {
@@ -165,6 +165,15 @@ module.exports = {
       Shangar: obj({ id: int(), idol: str({ example: 'krishna' }), name: str({ nullable: true, maxLength: 40, example: 'Janmashtami look', description: 'Player-chosen name; null = unnamed' }), items: { type: 'object', additionalProperties: int(), example: { upper_wear: 12, flute: 40 }, description: 'category key → item id' }, createdAt: str() }),
 // ---- Question Bank (Milestone 3, chunk 3.1A, contract 6.5) ----
       Bilingual: obj({ en: str({ nullable: true }), gu: str({ nullable: true }) }),
+      SanatanPdf: obj({
+        id: int(), title: ref('Bilingual'), description: obj({ en: str({ nullable: true }), gu: str({ nullable: true }) }),
+        cover: { ...obj({ url: str(), version: str(), width: int(), height: int() }), nullable: true },
+        url: str({ example: 'https://api.example.org/media/learn/pdfs/3f1c…e9.pdf', description: 'Absolute; the file name is the SHA-256 of the content, served with Cache-Control max-age=1 year, immutable' }),
+        version: str({ description: 'Changes with the file: cache offline by id + version' }), mimeType: str({ example: 'application/pdf' }),
+        size: int({ description: 'Bytes', example: 1843200 }), pageCount: int({ example: 48 }),
+      }),
+      AdminSanatanPdf: { allOf: [ref('SanatanPdf'), obj({ published: bool(), sortOrder: int(), sha256: str(), createdBy: int({ nullable: true }), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
+      SanatanPdfLimits: obj({ maxBytes: int({ example: 26214400 }), maxMb: int({ example: 25 }), extensions: { type: 'array', items: str(), example: ['pdf'] }, coverMaxMb: int({ example: 5 }), coverExtensions: { type: 'array', items: str(), example: ['png', 'jpg'] }, titleMax: int({ example: 150 }), descriptionMax: int({ example: 500 }) }),
       QuizGroup: obj({ id: int(), mode: str({ enum: ['sanatan', 'satsang'] }), name: ref('Bilingual'), type: str({ enum: ['sabha_range', 'topic'] }) }),
       AdminQuizGroup: { allOf: [ref('QuizGroup'), obj({ active: bool(), sortOrder: int(), questions: int({ description: 'Questions using it (any status)' }), published: int(), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
       QuestionImage: obj({ url: str(), version: str(), width: int(), height: int() }),
@@ -907,6 +916,9 @@ module.exports = {
       security: admin, parameters: [idParam], requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary', description: 'PNG, ≤ 5 MB, exactly the idol canvas size' }) }, ['file']) } } },
       responses: { 200: ok('Replaced', obj({ item: ref('AdminDressUpItem') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404) } }) },
     // ---- Question Bank (Milestone 3, chunk 3.1A, contract 6.5) ----
+    '/learn/sanatan-pdfs': { get: op('Learn', 'Sanatan PDF library: the published PDFs in display order (public, works in Explore mode)', {
+      description: 'Texts in both languages; gu is null when missing: show English then. Download a PDF once and cache it offline by id + version.',
+      responses: { 200: ok('PDFs', obj({ pdfs: { type: 'array', items: ref('SanatanPdf') } })) } }) },
     '/quiz-groups': { get: op('Questions', 'Active quiz groups (Satsang Sabha ranges, Sanatan topics) in the admin order (public)', {
       parameters: [{ name: 'mode', in: 'query', schema: str({ enum: ['sanatan', 'satsang'] }) }],
       responses: { 200: ok('Groups', obj({ quizGroups: { type: 'array', items: ref('QuizGroup') } })), ...errors(400) } }) },
@@ -1112,6 +1124,40 @@ module.exports = {
       delete: op('Admin Questions', 'Delete an unused group (Full Admin only; 409 QUIZ_GROUP_IN_USE: move the questions or deactivate it; audited quiz_group.deleted)', {
         security: admin, parameters: [idParam], responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404, 409) } }),
     },
+    '/admin/learn/sanatan-pdfs': {
+      get: op('Admin Learn', 'All Sanatan PDFs in display order (unpublished too) and the upload limits (Full Admin + Content Editor)', {
+        security: admin, responses: { 200: ok('PDFs', obj({ pdfs: { type: 'array', items: ref('AdminSanatanPdf') }, limits: ref('SanatanPdfLimits') })), ...errors(401, 403) } }),
+      post: op('Admin Learn', 'Upload a PDF (≤ 25 MB) with its texts and an optional cover (audited learn_pdf.uploaded). It goes to the end of the list.', {
+        description: 'The extension, the declared type and the content are checked: the server opens the PDF and counts its pages. 400 FILE_REQUIRED / FILE_TYPE_NOT_ALLOWED / PDF_INVALID / PDF_PASSWORD_PROTECTED; cover (PNG / JPEG, ≤ 5 MB, ≤ 4096 px a side): 400 IMAGE_INVALID / IMAGE_TOO_LARGE; 413 FILE_TOO_LARGE; 409 PDF_DUPLICATE (same file already uploaded).',
+        security: admin, requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }), cover: str({ format: 'binary' }), titleEn: str({ maxLength: 150 }), titleGu: str({ maxLength: 150 }), descriptionEn: str({ maxLength: 500 }), descriptionGu: str({ maxLength: 500 }), published: str({ enum: ['true', 'false'], default: 'false' }) }, ['file', 'titleEn']) } } },
+        responses: { 201: ok('Uploaded', obj({ pdf: ref('AdminSanatanPdf') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 409) } }),
+    },
+    '/admin/learn/sanatan-pdfs/order': { put: op('Admin Learn', 'Set the display order: every PDF id exactly once, else 400 ORDER_INVALID (audited learn_pdf.reordered)', {
+      security: admin, requestBody: body(obj({ ids: { type: 'array', items: int(), example: [2, 1, 3] } }, ['ids'])),
+      responses: { 200: ok('Saved', obj({ ids: { type: 'array', items: int() } })), ...errors(400, 401, 403) } }) },
+    '/admin/learn/sanatan-pdfs/{id}': {
+      get: op('Admin Learn', 'One PDF', { security: admin, parameters: [idParam], responses: { 200: ok('PDF', obj({ pdf: ref('AdminSanatanPdf') })), ...errors(401, 403, 404) } }),
+      patch: op('Admin Learn', 'Edit the titles and descriptions; null clears an optional text (audited learn_pdf.updated from → to)', {
+        security: admin, parameters: [idParam], requestBody: body(obj({ titleEn: str({ maxLength: 150 }), titleGu: str({ maxLength: 150, nullable: true }), descriptionEn: str({ maxLength: 500, nullable: true }), descriptionGu: str({ maxLength: 500, nullable: true }) })),
+        responses: { 200: ok('Updated', obj({ pdf: ref('AdminSanatanPdf') })), ...errors(400, 401, 403, 404) } }),
+      delete: op('Admin Learn', 'Delete a PDF, its file and its cover (audited learn_pdf.deleted)', {
+        security: admin, parameters: [idParam], responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404) } }),
+    },
+    '/admin/learn/sanatan-pdfs/{id}/file': { put: op('Admin Learn', 'Replace the PDF file; everything else stays and the old file is removed (audited learn_pdf.replaced)', {
+      description: 'Same file rules and errors as the upload. A failed upload keeps the current file.',
+      security: admin, parameters: [idParam], requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }) }, ['file']) } } },
+      responses: { 200: ok('Replaced', obj({ pdf: ref('AdminSanatanPdf') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404, 409) } }) },
+    '/admin/learn/sanatan-pdfs/{id}/cover': {
+      put: op('Admin Learn', 'Upload or replace the cover: PNG or JPEG, ≤ 5 MB, ≤ 4096 px a side (audited learn_pdf.cover_uploaded / cover_replaced)', {
+        security: admin, parameters: [idParam], requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }) }, ['file']) } } },
+        responses: { 200: ok('Saved', obj({ pdf: ref('AdminSanatanPdf') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404) } }),
+      delete: op('Admin Learn', 'Remove the cover (audited learn_pdf.cover_removed; 404 COVER_NOT_FOUND when none)', {
+        security: admin, parameters: [idParam], responses: { 200: ok('Removed', obj({ pdf: ref('AdminSanatanPdf') })), ...errors(401, 403, 404) } }),
+    },
+    '/admin/learn/sanatan-pdfs/{id}/publish': { post: op('Admin Learn', 'Publish: the app lists it (audited learn_pdf.published)', {
+      security: admin, parameters: [idParam], responses: { 200: ok('Published', obj({ pdf: ref('AdminSanatanPdf') })), ...errors(401, 403, 404) } }) },
+    '/admin/learn/sanatan-pdfs/{id}/unpublish': { post: op('Admin Learn', 'Hide it from the app (audited learn_pdf.unpublished)', {
+      security: admin, parameters: [idParam], responses: { 200: ok('Unpublished', obj({ pdf: ref('AdminSanatanPdf') })), ...errors(401, 403, 404) } }) },
     '/admin/audit-log': { get: op('Admin Audit', 'Who changed what and when (Full Admin, read-only)', {
       security: admin, parameters: ['adminId', 'action', 'entityType', 'from', 'to', 'page', 'pageSize'].map((n) => ({ name: n, in: 'query', schema: str() })), responses: { 200: ok('Audit entries'), ...errors(401, 403) } }) },
   },
