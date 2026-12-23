@@ -14,7 +14,7 @@ const base = '/profiles/:id/dressup/thakorji-shangar';
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
 const pid = (req) => req.validated.params.id;
-const catalogKey = z.string().trim().regex(svc.CATALOG_KEY, 'A catalog key looks like "head:1"');
+const catalogKey = z.string().trim().regex(svc.CATALOG_KEY, 'A catalog key looks like "top:lotus"');
 
 router.get(base, requireAuth, validate(idParam, 'params'), async (req, res) => {
   const p = await viewableProfile(req, pid(req));

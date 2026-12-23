@@ -8,7 +8,9 @@ const { MAX_SHANGARS } = require('../utils/dressup');
 /**
  * Thakorji Shangar (client request, Dec 2026; Dress Up, contract 6.1). The app's local Shangar engine
  * (ThakorjiShangarCatalog.cs) draws the artwork from its own sprite atlases; the server knows each item only by its
- * catalog key "<group>:<index>" (migration 043) and is the authority on prices, ownership, locks and saved looks.
+ * STABLE catalog key "<group>:<slug>" (slug of the English name, e.g. "top:lotus"; migration 043,
+ * docs/thakorji-shangar-keys.md): adding, removing or reordering items in the app never moves a purchase or a saved
+ * look to another item. The server is the authority on prices, ownership, locks and saved looks.
  *
  * Reuses Dress Up: items are dressup_items rows with source 'local_atlas'; buying goes through services/dressup.buy
  * (Sparks ledger, one purchase per item per profile, idempotent on transactionId); saved looks are profile_shangars
@@ -38,7 +40,8 @@ const GROUPS = [
 ];
 const GROUP_KEYS = GROUPS.map((g) => g.key);
 const groupIndex = (k) => GROUP_KEYS.indexOf(k);
-const CATALOG_KEY = /^[a-z]{1,20}:\d{1,3}$/;
+/** "<group>:<slug>": slug = lower-case letters / digits, words joined with single hyphens; at most 30 characters. */
+const CATALOG_KEY = /^(?=.{3,30}$)[a-z]{1,20}:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const names = (r) => ({ en: r.name_en, gu: r.name_gu ?? null });
 const groupView = (g) => ({ key: g.key, name: { en: g.en, gu: g.gu }, category: g.category });
