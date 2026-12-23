@@ -12,12 +12,16 @@ const { loadWords, wordReason } = require('../utils/usernameFilter');
 
 const itemRef = (id) => `dressup_item:${id}`;
 
-/** Ids the profile owns: everything it bought + every active free item (of an active idol). */
-async function ownedItemIds(profileId, c) {
+/**
+ * Ids the profile owns: everything it bought + every active free item (of an active idol). source: 'upload' (the
+ * uploaded-image items of GET /dressup/idols) or 'local_atlas' (Thakorji Shangar items known by catalog key).
+ */
+async function ownedItemIds(profileId, c, source = 'upload') {
   const q = c ? c.query : query;
-  const bought = (await q('SELECT item_id FROM profile_dressup_items WHERE profile_id = ? ORDER BY item_id', [profileId])).map((r) => Number(r.item_id));
+  const bought = (await q(`SELECT o.item_id FROM profile_dressup_items o JOIN dressup_items i ON i.id = o.item_id
+                            WHERE o.profile_id = ? AND i.source = ? ORDER BY o.item_id`, [profileId, source])).map((r) => Number(r.item_id));
   const free = (await q(`SELECT i.id FROM dressup_items i JOIN dressup_idols d ON d.id = i.idol_id
-                          WHERE i.price = 0 AND i.is_active = 1 AND d.is_active = 1`)).map((r) => Number(r.id));
+                          WHERE i.price = 0 AND i.is_active = 1 AND d.is_active = 1 AND i.source = ?`, [source])).map((r) => Number(r.id));
   return { bought, owned: [...new Set([...bought, ...free])].sort((a, b) => a - b) };
 }
 
@@ -29,7 +33,7 @@ const shangarView = (s, items) => ({
 
 async function listShangars(profileId) {
   const rows = await query(`SELECT s.*, d.idol_key FROM profile_shangars s JOIN dressup_idols d ON d.id = s.idol_id
-                             WHERE s.profile_id = ? ORDER BY s.id DESC`, [profileId]);
+                             WHERE s.profile_id = ? AND s.source = 'upload' ORDER BY s.id DESC`, [profileId]);
   if (!rows.length) return [];
   const items = await query(`SELECT si.shangar_id, si.item_id, c.category_key FROM profile_shangar_items si
                                JOIN dressup_categories c ON c.id = si.category_id
@@ -57,14 +61,15 @@ const result = async (c, profileId, item, own, duplicate) => {
 /**
  * Buys one item for the profile with its Sparks. Idempotent on transactionId: the same id for the same item again →
  * the first result (duplicate: true). 409 ALREADY_OWNED (bought before, or free), INSUFFICIENT_SPARKS,
- * ITEM_UNAVAILABLE (inactive item or idol), TRANSACTION_ID_CONFLICT (id used for something else); 404 ITEM_NOT_FOUND.
+ * ITEM_UNAVAILABLE (inactive item or idol), CATEGORY_LOCKED (its category is locked), TRANSACTION_ID_CONFLICT (id used for something else); 404 ITEM_NOT_FOUND.
  */
 async function buy(profileId, itemId, transactionId) {
   const txId = sparks.normalizeTxId(transactionId);
   return tx(async (c) => {
     // the profile lock (same order as the ledger: profile first) serialises this profile's purchases
     if (!(await c.query('SELECT id FROM profiles WHERE id = ? FOR UPDATE', [profileId]))[0]) throw notFound('PROFILE_NOT_FOUND', 'Profile not found');
-    const item = (await c.query(`SELECT i.*, d.is_active AS idol_active FROM dressup_items i JOIN dressup_idols d ON d.id = i.idol_id
+    const item = (await c.query(`SELECT i.*, d.is_active AS idol_active, cat.is_locked AS category_locked FROM dressup_items i
+                                   JOIN dressup_idols d ON d.id = i.idol_id JOIN dressup_categories cat ON cat.id = i.category_id
                                   WHERE i.id = ?`, [itemId]))[0];
     if (!item) throw notFound('ITEM_NOT_FOUND', 'Dress Up item not found');
     const own = (await c.query('SELECT * FROM profile_dressup_items WHERE profile_id = ? AND item_id = ?', [profileId, item.id]))[0];
@@ -73,6 +78,7 @@ async function buy(profileId, itemId, transactionId) {
       throw conflict('ALREADY_OWNED', 'This profile already owns this item');
     }
     if (!item.is_active || !item.idol_active) throw conflict('ITEM_UNAVAILABLE', 'This item is not available');
+    if (item.category_locked) throw conflict('CATEGORY_LOCKED', 'This category is locked for now');
     if (Number(item.price) === 0) throw conflict('ALREADY_OWNED', 'Free items are already owned by every profile');
     if ((await c.query('SELECT id FROM sparks_transactions WHERE transaction_id = ?', [txId]))[0]) {
       throw conflict('TRANSACTION_ID_CONFLICT', 'This transactionId was already used for a different Sparks transaction');
@@ -101,11 +107,14 @@ async function saveShangar(profileId, idolKey, items, name = null) {
     const unknown = entries.filter(([k]) => !cats.has(k)).map(([k]) => k);
     if (unknown.length) throw badRequest('CATEGORY_NOT_FOUND', `Unknown category for ${idol.name_en}: ${unknown.join(', ')}`, { categories: unknown });
     const ids = entries.map(([, v]) => v);
-    const rows = new Map((await c.query(`SELECT * FROM dressup_items WHERE id IN (${ids.map(() => '?').join(',')})`, ids)).map((r) => [Number(r.id), r]));
+    // only uploaded-image items: Thakorji Shangar (local atlas) items are saved by catalog key (services/thakorjiShangar.js)
+    const rows = new Map((await c.query(`SELECT * FROM dressup_items WHERE source = 'upload' AND id IN (${ids.map(() => '?').join(',')})`, ids)).map((r) => [Number(r.id), r]));
     const mismatch = entries.filter(([k, v]) => !rows.has(v) || rows.get(v).category_id !== cats.get(k).id).map(([k, v]) => ({ category: k, itemId: v }));
     if (mismatch.length) throw badRequest('ITEM_CATEGORY_MISMATCH', 'Each item must belong to its category of this idol', mismatch);
     const inactive = ids.filter((v) => !rows.get(v).is_active);
     if (inactive.length) throw new ApiError(409, 'ITEM_UNAVAILABLE', 'Some items are not available any more', { itemIds: inactive });
+    const locked = entries.filter(([k]) => cats.get(k).is_locked).map(([k]) => k);
+    if (locked.length) throw new ApiError(409, 'CATEGORY_LOCKED', 'Some categories are locked for now', { categories: locked });
     const { owned } = await ownedItemIds(profileId, c);
     const notOwned = ids.filter((v) => !owned.includes(v));
     if (notOwned.length) throw new ApiError(403, 'ITEM_NOT_OWNED', 'This profile does not own all of these items', { itemIds: notOwned });
@@ -137,13 +146,13 @@ async function checkShangarName(name) {
 /** Renames a saved Shangar of this profile (null or '' clears the name). 404 SHANGAR_NOT_FOUND. */
 async function renameShangar(profileId, shangarId, name) {
   name = await checkShangarName(name);
-  const r = await query('UPDATE profile_shangars SET name = ? WHERE id = ? AND profile_id = ?', [name, shangarId, profileId]);
+  const r = await query("UPDATE profile_shangars SET name = ? WHERE id = ? AND profile_id = ? AND source = 'upload'", [name, shangarId, profileId]);
   if (!r.affectedRows) throw notFound('SHANGAR_NOT_FOUND', 'Saved Shangar not found');
   return (await listShangars(profileId)).find((s) => s.id === Number(shangarId));
 }
 
 async function deleteShangar(profileId, shangarId) {
-  const r = await query('DELETE FROM profile_shangars WHERE id = ? AND profile_id = ?', [shangarId, profileId]);
+  const r = await query("DELETE FROM profile_shangars WHERE id = ? AND profile_id = ? AND source = 'upload'", [shangarId, profileId]);
   if (!r.affectedRows) throw notFound('SHANGAR_NOT_FOUND', 'Saved Shangar not found');
 }
 

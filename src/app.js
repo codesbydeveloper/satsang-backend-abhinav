@@ -54,6 +54,7 @@ function createApp() {
   api.use(require('./routes/public'));
   api.use(require('./routes/home'));
   api.use(require('./routes/dressup'));        // /dressup/idols + /profiles/:id/dressup…
+  api.use(require('./routes/thakorjiShangar')); // /profiles/:id/dressup/thakorji-shangar…
   api.use(require('./routes/questions'));      // /quiz-groups, /questions/sample
   api.use(require('./routes/quizzes'));        // /quizzes, /quiz-sessions
   api.use(require('./routes/puzzles'));        // /puzzles, /puzzle-sessions
@@ -77,6 +78,7 @@ function createApp() {
   api.use('/admin/news', require('./routes/admin/news'));
   api.use('/admin/feedback', require('./routes/admin/feedback'));
   api.use('/admin/music', require('./routes/admin/music'));
+  api.use('/admin/dressup/thakorji-shangar', require('./routes/admin/thakorjiShangar'));
   api.use('/admin/dressup', require('./routes/admin/dressup'));
   api.use('/admin/questions', require('./routes/admin/questions'));
   api.use('/admin/quiz-groups', require('./routes/admin/quizGroups'));

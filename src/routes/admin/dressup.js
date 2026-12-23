@@ -32,7 +32,8 @@ const loadCategory = async (idol, key, q = query) => {
 };
 const loadItem = async (id, q = query) => {
   const r = (await q(`SELECT i.*, d.idol_key, d.canvas_width, d.canvas_height, c.category_key FROM dressup_items i
-                        JOIN dressup_idols d ON d.id = i.idol_id JOIN dressup_categories c ON c.id = i.category_id WHERE i.id = ?`, [id]))[0];
+                        JOIN dressup_idols d ON d.id = i.idol_id JOIN dressup_categories c ON c.id = i.category_id
+                       WHERE i.id = ? AND i.source = 'upload'`, [id]))[0];   // Thakorji Shangar items: /admin/dressup/thakorji-shangar
   if (!r) throw notFound('ITEM_NOT_FOUND', 'Dress Up item not found');
   return r;
 };
@@ -158,7 +159,7 @@ router.put('/idols/:idol/categories/:category/items/order', validate(catParam, '
   const cat = await loadCategory(idol, req.validated.params.category);
   const order = req.body.itemIds;
   const result = await tx(async (c) => {
-    const ids = (await c.query('SELECT id FROM dressup_items WHERE category_id = ? ORDER BY sort_order, id FOR UPDATE', [cat.id])).map((r) => Number(r.id));
+    const ids = (await c.query("SELECT id FROM dressup_items WHERE category_id = ? AND source = 'upload' ORDER BY sort_order, id FOR UPDATE", [cat.id])).map((r) => Number(r.id));
     if (order.length !== ids.length || new Set(order).size !== order.length || order.some((x) => !ids.includes(x))) {
       throw badRequest('ORDER_INVALID', 'Send every item of this category exactly once', { itemIds: ids });
     }

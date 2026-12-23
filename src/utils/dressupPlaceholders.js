@@ -110,7 +110,8 @@ async function seedPlaceholders({ idolKeys = null, createMissing = true, log = (
       log(`base     ${idol.idol_key}`);
     }
 
-    const cats = await query('SELECT * FROM dressup_categories WHERE idol_id = ? ORDER BY layer_order, id', [idol.id]);
+    // not Thakorji's Backgrounds: its scenes are the app's local Shangar artwork (migration 043), never uploaded images
+    const cats = await query("SELECT * FROM dressup_categories WHERE idol_id = ? AND category_key <> 'backgrounds' ORDER BY layer_order, id", [idol.id]);
     for (const cat of cats) {
       for (let n = 1; n <= PER_CATEGORY; n += 1) {
         const key = `${idol.idol_key}:${cat.category_key}:${n}`;

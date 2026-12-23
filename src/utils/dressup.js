@@ -111,10 +111,13 @@ const baseView = (i) => (i.base_path ? {
   thumbnail: i.base_thumb_path ? { url: fileUrl(i.base_thumb_path), version: thumbVersion(i.base_thumb_path) } : null,
   placeholder: !!i.base_is_placeholder,
 } : null);
-const categoryView = (c) => ({ key: c.category_key, name: names(c), layerOrder: Number(c.layer_order) });
+const categoryView = (c) => ({ key: c.category_key, name: names(c), layerOrder: Number(c.layer_order), locked: !!c.is_locked });
 const idolHead = (i) => ({ key: i.idol_key, name: names(i), canvas: { width: Number(i.canvas_width), height: Number(i.canvas_height) }, base: baseView(i) });
 
 const ITEM_ORDER = 'ORDER BY sort_order, id';
+// Thakorji Shangar items (source 'local_atlas', artwork inside the app) have no image: they are listed by
+// GET /profiles/{id}/dressup/thakorji-shangar and /admin/dressup/thakorji-shangar, never in these two catalogues.
+const UPLOADED = "source = 'upload'";
 
 /**
  * The app's catalogue: active idols, each with its categories in layer order and their ACTIVE items (sort order).
@@ -123,7 +126,7 @@ const ITEM_ORDER = 'ORDER BY sort_order, id';
 async function appCatalog() {
   const idols = await query('SELECT * FROM dressup_idols WHERE is_active = 1 ORDER BY sort_order, id');
   const cats = await query('SELECT * FROM dressup_categories ORDER BY layer_order, id');
-  const items = await query(`SELECT * FROM dressup_items WHERE is_active = 1 ${ITEM_ORDER}`);
+  const items = await query(`SELECT * FROM dressup_items WHERE is_active = 1 AND ${UPLOADED} ${ITEM_ORDER}`);
   const out = idols.map((i) => ({
     ...idolHead(i),
     categories: cats.filter((c) => c.idol_id === i.id).map((c) => ({
@@ -137,7 +140,7 @@ async function appCatalog() {
 async function adminCatalog() {
   const idols = await query('SELECT * FROM dressup_idols ORDER BY sort_order, id');
   const cats = await query('SELECT * FROM dressup_categories ORDER BY layer_order, id');
-  const items = await query(`SELECT * FROM dressup_items ${ITEM_ORDER}`);
+  const items = await query(`SELECT * FROM dressup_items WHERE ${UPLOADED} ${ITEM_ORDER}`);
   const owned = new Map((await query('SELECT item_id, COUNT(*) AS n FROM profile_dressup_items GROUP BY item_id')).map((r) => [r.item_id, r.n]));
   return idols.map((i) => ({
     ...idolHead(i), active: !!i.is_active, updatedBy: i.updated_by == null ? null : Number(i.updated_by), updatedAt: i.updated_at,

@@ -10,6 +10,17 @@ const { etDate } = require('../src/utils/time');
 const app = createApp();
 const api = () => request(app);
 
+/** Runs one db/migrations file again on the test database (migrations that are safe to re-run). */
+async function runMigration(file) {
+  const mysql = require('mysql2/promise');
+  const conn = await mysql.createConnection({ ...require('../src/config').db, multipleStatements: true, charset: 'utf8mb4' });
+  try {
+    await conn.query(require('fs').readFileSync(require('path').join(__dirname, '..', 'db', 'migrations', file), 'utf8'));
+  } finally {
+    await conn.end();
+  }
+}
+
 async function resetDb() {
   // tests TRUNCATE tables — never allow them to run against a real database
   if (!/_test$/.test(require('../src/config').db.database)) throw new Error('Refusing to run tests: DB_NAME in .env.test must end with _test');
@@ -26,10 +37,13 @@ async function resetDb() {
   await query(`UPDATE dressup_idols SET name_en = CASE idol_key WHEN 'thakorji' THEN 'Thakorji' ELSE 'Krishna' END, canvas_width = 2048, canvas_height = 2048,
     base_path = NULL, base_sha256 = NULL, base_thumb_path = NULL, base_is_placeholder = 0, is_active = 1, updated_by = NULL, updated_at = NULL`);
   await query(`UPDATE dressup_categories SET name_gu = CASE category_key WHEN 'upper_wear' THEN 'વાઘા' WHEN 'lower_wear' THEN 'નીચેના વાઘા' WHEN 'shoes' THEN 'મોજડી'
-    WHEN 'earrings' THEN 'કુંડળ' WHEN 'bracelets' THEN 'કડાં' WHEN 'headwear' THEN 'મુગટ / પાઘ' WHEN 'accessories' THEN 'આભૂષણ' ELSE 'વાંસળી' END, updated_by = NULL, updated_at = NULL, layer_order = CASE category_key WHEN 'lower_wear' THEN 1
+    WHEN 'earrings' THEN 'કુંડળ' WHEN 'bracelets' THEN 'કડાં' WHEN 'headwear' THEN 'મુગટ / પાઘ' WHEN 'accessories' THEN 'આભૂષણ' WHEN 'backgrounds' THEN 'પૃષ્ઠભૂમિ' ELSE 'વાંસળી' END,
+    is_locked = (category_key = 'backgrounds'), updated_by = NULL, updated_at = NULL, layer_order = CASE category_key WHEN 'backgrounds' THEN 0 WHEN 'lower_wear' THEN 1
     WHEN 'upper_wear' THEN 2 WHEN 'shoes' THEN 3 WHEN 'bracelets' THEN 4 WHEN 'earrings' THEN 5 WHEN 'accessories' THEN 6 WHEN 'headwear' THEN 7 ELSE 8 END,
     name_en = CASE category_key WHEN 'lower_wear' THEN 'Lower Wear' WHEN 'upper_wear' THEN 'Upper Wear' WHEN 'shoes' THEN 'Shoes' WHEN 'bracelets' THEN 'Bracelets'
-    WHEN 'earrings' THEN 'Earrings' WHEN 'accessories' THEN 'Accessories' WHEN 'headwear' THEN 'Headwear' ELSE 'Flute' END`);
+    WHEN 'earrings' THEN 'Earrings' WHEN 'accessories' THEN 'Accessories' WHEN 'headwear' THEN 'Headwear' WHEN 'backgrounds' THEN 'Backgrounds' ELSE 'Flute' END`);
+  // Thakorji Shangar items are seeded by migration 043: run it again (it must be safe to re-run)
+  await runMigration('043_thakorji_shangar.sql');
   await query("UPDATE app_settings SET value = CASE setting_key WHEN 'referral_new_user_sparks' THEN '25' WHEN 'referral_referrer_sparks' THEN '50' WHEN 'referral_window_hours' THEN '48' ELSE NULL END, updated_by = NULL");
   await query("DELETE FROM app_settings WHERE setting_key IN ('donate_url', 'spin_winners_enabled')");
   require('../src/services/spinWinners').clearCache();
@@ -105,4 +119,4 @@ async function adminLogin(admin) {
   return { token: v.body.token, admin: v.body.admin };
 }
 
-module.exports = { NAMES, api, resetDb, lastCode, dobYearsAgo, adultLogin, parentLogin, bearer, makeAdmin, adminLogin, lastAdminCode, flushLoginAlerts, query, pool, outbox };
+module.exports = { NAMES, api, resetDb, runMigration, lastCode, dobYearsAgo, adultLogin, parentLogin, bearer, makeAdmin, adminLogin, lastAdminCode, flushLoginAlerts, query, pool, outbox };

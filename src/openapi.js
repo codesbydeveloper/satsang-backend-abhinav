@@ -38,7 +38,7 @@ module.exports = {
   },
   servers: [{ url: '/api/v1' }],
   tags: [
-    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Admin Dress Up' }, { name: 'Questions' }, { name: 'Quizzes' }, { name: 'Puzzles' }, { name: 'Learn' }, { name: 'Admin Questions' }, { name: 'Admin Puzzles' }, { name: 'Admin Learn' }, { name: 'Parent PIN' },
+    { name: 'Meta' }, { name: 'Auth' }, { name: 'Account' }, { name: 'Profiles' }, { name: 'Sparks' }, { name: 'Admin Sparks' }, { name: 'Home' }, { name: 'Admin Home' }, { name: 'Admin Music' }, { name: 'Dress Up' }, { name: 'Thakorji Shangar' }, { name: 'Admin Dress Up' }, { name: 'Admin Thakorji Shangar' }, { name: 'Questions' }, { name: 'Quizzes' }, { name: 'Puzzles' }, { name: 'Learn' }, { name: 'Admin Questions' }, { name: 'Admin Puzzles' }, { name: 'Admin Learn' }, { name: 'Parent PIN' },
     { name: 'Admin Auth' }, { name: 'Admin Management' }, { name: 'Admin Users' }, { name: 'Admin Moderation' }, { name: 'Admin Audit' }, { name: 'Admin Dashboard' }, { name: 'Admin Deletion Requests' }, { name: 'Referrals' }, { name: 'Admin Referrals' }, { name: 'Export' },
   ],
   components: {
@@ -159,9 +159,20 @@ module.exports = {
         key: str({ enum: ['thakorji', 'krishna'] }), name: obj({ en: str(), gu: str({ nullable: true }) }), canvas: obj({ width: int({ example: 2048 }), height: int({ example: 2048 }) }),
         base: ref('DressUpBase'),
         categories: { type: 'array', description: 'In layer order: draw the base, then one item per category from the first (lowest layer) to the last', items: obj({
-          key: str({ enum: ['lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear', 'flute'] }), name: obj({ en: str(), gu: str({ nullable: true }) }), layerOrder: int(),
+          key: str({ enum: ['backgrounds', 'lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear', 'flute'] }), name: obj({ en: str(), gu: str({ nullable: true }) }), layerOrder: int(),
+          locked: bool({ description: 'Locked: shown locked; its items cannot be bought or saved (409 CATEGORY_LOCKED). Thakorji Backgrounds starts locked.' }),
           items: { type: 'array', items: ref('DressUpItem') } }) },
       }),
+      ShangarCategory: obj({ key: str({ example: 'backgrounds' }), name: obj({ en: str(), gu: str({ nullable: true }) }), layerOrder: int(), locked: bool() }),
+      ShangarItem: obj({
+        catalogKey: str({ pattern: '^[a-z]{1,20}:\\d{1,3}$', example: 'head:1', description: '<group>:<index> in the app catalogue (ThakorjiShangarCatalog.cs)' }),
+        group: str({ enum: ['head', 'kalgi', 'top', 'skirt', 'lengha', 'khes', 'haar', 'flowers', 'hand', 'jewelry', 'shoes', 'earrings', 'scene', 'gadi'] }),
+        category: str({ example: 'headwear', description: 'Satsang Spark category the group belongs to' }), name: obj({ en: str(), gu: str({ nullable: true }) }),
+        price: int({ description: 'Sparks; 0 = Free (owned by every profile)' }), free: bool(), active: bool({ description: 'false: do not offer it (saved looks may still contain it)' }),
+        locked: bool({ description: 'Its category is locked' }), sortOrder: int({ description: 'Display order inside the group' }),
+      }),
+      AdminShangarItem: { allOf: [ref('ShangarItem'), obj({ id: int(), ownedCount: int({ description: 'Profiles that bought it' }), savedShangars: int({ description: 'Saved looks that contain it' }), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
+      ShangarLook: obj({ id: int(), idol: str({ example: 'thakorji' }), name: str({ nullable: true, maxLength: 40, example: 'Utsav look' }), catalogKeys: { type: 'array', items: str(), example: ['head:3', 'kalgi:1', 'top:1', 'skirt:2', 'lengha:2'], description: 'One per group, in the app group order' }, createdAt: str() }),
       Shangar: obj({ id: int(), idol: str({ example: 'krishna' }), name: str({ nullable: true, maxLength: 40, example: 'Janmashtami look', description: 'Player-chosen name; null = unnamed' }), items: { type: 'object', additionalProperties: int(), example: { upper_wear: 12, flute: 40 }, description: 'category key → item id' }, createdAt: str() }),
 // ---- Question Bank (Milestone 3, chunk 3.1A, contract 6.5) ----
       Bilingual: obj({ en: str({ nullable: true }), gu: str({ nullable: true }) }),
@@ -533,12 +544,12 @@ module.exports = {
       security: user, parameters: [idParam],
       responses: { 200: ok('Dress Up state', obj({ profileId: int(), sparks: int(), ownedItemIds: { type: 'array', items: int() }, purchasedItemIds: { type: 'array', items: int() }, shangars: { type: 'array', items: ref('Shangar') }, maxShangars: int() })), ...errors(401, 403, 404) } }) },
     '/profiles/{id}/dressup/items/{itemId}/buy': { post: op('Dress Up', "Buy an item with this profile's Sparks (ledger type purchase, reference dressup_item:<id>)", {
-      description: 'Only the playing profile (403 PROFILE_NOT_ACTIVE). Same transactionId again → 200 with the first result (duplicate: true). 409 ALREADY_OWNED (bought before, or a free item), INSUFFICIENT_SPARKS { balance, needed }, ITEM_UNAVAILABLE (inactive), TRANSACTION_ID_CONFLICT; 404 ITEM_NOT_FOUND.',
+      description: 'Only the playing profile (403 PROFILE_NOT_ACTIVE). Same transactionId again → 200 with the first result (duplicate: true). 409 ALREADY_OWNED (bought before, or a free item), INSUFFICIENT_SPARKS { balance, needed }, ITEM_UNAVAILABLE (inactive), CATEGORY_LOCKED, TRANSACTION_ID_CONFLICT; 404 ITEM_NOT_FOUND.',
       security: user, parameters: [idParam, { name: 'itemId', in: 'path', required: true, schema: int() }],
       requestBody: body(obj({ transactionId: str({ maxLength: 64, description: 'Unique id from the app (UUID); a retry with the same id is processed once' }) }, ['transactionId'])),
       responses: { 201: ok('Bought', obj({ duplicate: bool(), profileId: int(), itemId: int(), pricePaid: int(), acquiredAt: str(), transaction: obj({ id: int(), transactionId: str(), amount: int(), type: str(), status: str(), reference: str() }), balance: obj({ balance: int(), lifetimeEarned: int(), lifetimeSpent: int(), pending: int() }) })), 200: ok('Already bought with this transactionId'), ...errors(400, 401, 403, 404, 409) } }) },
     '/profiles/{id}/dressup/shangars': { post: op('Dress Up', 'Save a look (Shangar): one idol, at most one item per category', {
-      description: 'Only the playing profile. Every item must be an active item of that idol and category (400 CATEGORY_NOT_FOUND / ITEM_CATEGORY_MISMATCH, 409 ITEM_UNAVAILABLE) and owned or free (403 ITEM_NOT_OWNED { itemIds }). At most 50 per profile (409 SHANGAR_LIMIT). 404 IDOL_NOT_FOUND. Optional name: trimmed, ≤ 40 characters, "" or null = unnamed; 400 SHANGAR_NAME_BLOCKED when it contains a blocked word.',
+      description: 'Only the playing profile. Every item must be an active item of that idol and category (400 CATEGORY_NOT_FOUND / ITEM_CATEGORY_MISMATCH, 409 ITEM_UNAVAILABLE) and owned or free (403 ITEM_NOT_OWNED { itemIds }), not in a locked category (409 CATEGORY_LOCKED). Thakorji Shangar items (catalog keys) are saved with /profiles/{id}/dressup/thakorji-shangar/looks instead. At most 50 per profile, Thakorji Shangar looks included (409 SHANGAR_LIMIT). 404 IDOL_NOT_FOUND. Optional name: trimmed, ≤ 40 characters, "" or null = unnamed; 400 SHANGAR_NAME_BLOCKED when it contains a blocked word.',
       security: user, parameters: [idParam],
       requestBody: body(obj({ name: str({ nullable: true, maxLength: 40, example: 'Janmashtami look' }), idol: str({ example: 'krishna' }), items: { type: 'object', additionalProperties: int(), minProperties: 1, example: { upper_wear: 12, flute: 40 } } }, ['idol', 'items'])),
       responses: { 201: ok('Saved', obj({ shangar: ref('Shangar') })), ...errors(400, 401, 403, 404, 409) } }) },
@@ -595,6 +606,26 @@ module.exports = {
       post: op('Admin Management', 'Invite an admin (Full Admin). Creates them as `invited` (no password, cannot log in) and emails "You\'ve been invited to the Satsang Spark Admin Panel" with a link `<ADMIN_PANEL_URL>/accept-invite?token=…` valid 48 hours. 409 ADMIN_EXISTS if any admin (active, invited or inactive) has this email; 409 FULL_ADMIN_LIMIT when inviting a Full Admin beyond MAX_FULL_ADMINS (active + invited count); 503 EMAIL_FAILED if the email cannot be sent (nothing is created). Audited as admin.invited.', {
         security: admin, requestBody: body(obj({ email: str({ format: 'email' }), name: str({ description: '1–100 chars; used in the email' }), role: str({ enum: ['full_admin', 'content_editor'] }) }, ['email', 'name', 'role'])), responses: { 201: ok('Invited', obj({ admin: ref('ManagedAdmin') })), ...errors(400, 401, 403, 409) } }),
     },
+    // ---- Thakorji Shangar (client request, Dec 2026): the app's local Shangar items, by catalog key ----
+    '/profiles/{id}/dressup/thakorji-shangar': { get: op('Thakorji Shangar', 'Thakorji Shangar catalogue for this profile: every item by catalog key with price and owned yes/no, categories with their lock', {
+      description: 'The artwork is in the app (sprite atlases); the server knows each item by catalog key "<group>:<index>" (the index into the app group list; "None" is never an item, a missing scene = transparent background). Inactive items are listed with active: false (do not offer them; a saved look may still contain one). owned = bought or Free (active). catalogVersion ignores ownership and the balance. Own profile; a parent sees each child from the parent area.',
+      security: user, parameters: [idParam],
+      responses: { 200: ok('Catalogue', obj({ idol: str({ example: 'thakorji' }), active: bool(), categories: { type: 'array', items: ref('ShangarCategory') }, lockedCategories: { type: 'array', items: str(), example: ['backgrounds'] }, groups: { type: 'array', items: obj({ key: str(), name: obj({ en: str(), gu: str() }), category: str() }) }, items: { type: 'array', items: { allOf: [ref('ShangarItem'), obj({ owned: bool() })] } }, catalogVersion: str(), profileId: int(), sparks: int(), maxShangars: int({ example: 50 }) })), ...errors(401, 403, 404) } }) },
+    '/profiles/{id}/dressup/thakorji-shangar/buy': { post: op('Thakorji Shangar', "Buy a Shangar item by catalog key with this profile's Sparks (server-side check and spend; one purchase per item per profile)", {
+      description: 'Only the playing profile (403 PROFILE_NOT_ACTIVE). Same transactionId again → 200 with the first result (duplicate: true); a second purchase of the same item (double tap with another id) → 409 ALREADY_OWNED and nothing is charged. 409 ALREADY_OWNED (bought, or Free), INSUFFICIENT_SPARKS, ITEM_UNAVAILABLE (inactive), CATEGORY_LOCKED, TRANSACTION_ID_CONFLICT; 404 ITEM_NOT_FOUND; 400 VALIDATION_ERROR (not a catalog key).',
+      security: user, parameters: [idParam], requestBody: body(obj({ catalogKey: str({ pattern: '^[a-z]{1,20}:\\d{1,3}$', example: 'head:1', description: '<group>:<index> in the app catalogue (ThakorjiShangarCatalog.cs)' }), transactionId: str({ maxLength: 64, description: 'Unique id from the app (UUID); a retry with the same id is processed once' }) }, ['catalogKey', 'transactionId'])),
+      responses: { 201: ok('Bought', obj({ duplicate: bool(), catalogKey: str(), profileId: int(), itemId: int(), pricePaid: int(), acquiredAt: str(), transaction: obj({ id: int(), transactionId: str(), amount: int(), type: str(), status: str(), reference: str() }), balance: obj({ balance: int(), lifetimeEarned: int(), lifetimeSpent: int(), pending: int() }) })), 200: ok('Already bought with this transactionId'), ...errors(400, 401, 403, 404, 409) } }) },
+    '/profiles/{id}/dressup/thakorji-shangar/looks': {
+      get: op('Thakorji Shangar', "This profile's saved Thakorji Shangar looks, newest first", {
+        security: user, parameters: [idParam], responses: { 200: ok('Looks', obj({ looks: { type: 'array', items: ref('ShangarLook') } })), ...errors(401, 403, 404) } }),
+      post: op('Thakorji Shangar', 'Save a look as a list of catalog keys (only the playing profile)', {
+        description: '1–14 keys, at most one per group (400 DUPLICATE_GROUP; Ghagharo + Churidar or Mukut + Kalgi together is fine), each known (400 UNKNOWN_CATALOG_KEY), active (409 ITEM_UNAVAILABLE), not in a locked category (409 CATEGORY_LOCKED { catalogKeys, categories }) and owned or Free (403 ITEM_NOT_OWNED { catalogKeys }). The same limit as the other saved Shangars: 50 per profile counted together (409 SHANGAR_LIMIT). Optional name as for saved Shangars (≤ 40 characters; 400 SHANGAR_NAME_BLOCKED).',
+        security: user, parameters: [idParam],
+        requestBody: body(obj({ name: str({ nullable: true, maxLength: 40, example: 'Utsav look' }), catalogKeys: { type: 'array', minItems: 1, maxItems: 14, items: str(), example: ['head:3', 'kalgi:1', 'top:1', 'skirt:2', 'lengha:2', 'shoes:1'] } }, ['catalogKeys'])),
+        responses: { 201: ok('Saved', obj({ look: ref('ShangarLook') })), ...errors(400, 401, 403, 404, 409) } }),
+    },
+    '/profiles/{id}/dressup/thakorji-shangar/looks/{lookId}': { delete: op('Thakorji Shangar', 'Delete a saved Thakorji Shangar look (only the playing profile; 404 SHANGAR_NOT_FOUND)', {
+      security: user, parameters: [idParam, { name: 'lookId', in: 'path', required: true, schema: int() }], responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404) } }) },
     '/admin/admins/{id}': {
       patch: op('Admin Management', 'Rename, change role, deactivate (`active: false`) or reactivate (`active: true`). Role change or deactivation ends their sessions. You cannot change your own role (400 CANNOT_DEMOTE_SELF) or deactivate yourself (400 CANNOT_DEACTIVATE_SELF); at least one active Full Admin must remain (409 LAST_FULL_ADMIN); promoting to Full Admin or reactivating a deactivated Full Admin beyond MAX_FULL_ADMINS: 409 FULL_ADMIN_LIMIT. Role change or deactivation also revokes their refresh tokens and every trusted device. `active` on an invited admin: 409 ADMIN_INVITED. Audited as admin.role_changed { from, to }, admin.deactivated, admin.reactivated. `isActive` is accepted as an older name for `active`.', {
         security: admin, parameters: [idParam], requestBody: body(obj({ name: str(), role: str({ enum: ['full_admin', 'content_editor'] }), active: bool() }), false), responses: { 200: ok('Updated', obj({ admin: ref('ManagedAdmin') })), ...errors(400, 401, 403, 404, 409) } }),
@@ -879,6 +910,22 @@ module.exports = {
       delete: op('Admin Music', 'Delete a track and its file (audited music.deleted). Not while it is in a featured slot (409 TRACK_FEATURED).', {
         security: admin, parameters: [idParam], responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404, 409) } }),
     },
+    // ---- Admin Thakorji Shangar (client request, Dec 2026) ----
+    '/admin/dressup/thakorji-shangar': { get: op('Admin Thakorji Shangar', 'Thakorji Shangar items by group (inactive too) with owner / saved-look counts, and the categories with their lock (Full Admin + Content Editor)', {
+      description: 'Items come from the app catalogue (migration 043); there is no upload or delete here: deactivate an item instead.',
+      security: admin, parameters: [{ name: 'group', in: 'query', schema: str({ enum: ['head', 'kalgi', 'top', 'skirt', 'lengha', 'khes', 'haar', 'flowers', 'hand', 'jewelry', 'shoes', 'earrings', 'scene', 'gadi'] }) }],
+      responses: { 200: ok('Shangar items', obj({ idol: str(), idolActive: bool(), categories: { type: 'array', items: ref('ShangarCategory') }, groups: { type: 'array', items: obj({ key: str(), name: obj({ en: str(), gu: str() }), category: str(), items: { type: 'array', items: ref('AdminShangarItem') } }) }, limits: obj({ maxPrice: int(), maxShangars: int() }) })), ...errors(400, 401, 403) } }) },
+    '/admin/dressup/thakorji-shangar/items/{catalogKey}': {
+      get: op('Admin Thakorji Shangar', 'One Shangar item', { security: admin, parameters: [{ name: 'catalogKey', in: 'path', required: true, schema: str({ pattern: '^[a-z]{1,20}:\\d{1,3}$', example: 'head:1', description: '<group>:<index> in the app catalogue (ThakorjiShangarCatalog.cs)' }) }], responses: { 200: ok('Item', obj({ item: ref('AdminShangarItem') })), ...errors(401, 403, 404) } }),
+      patch: op('Admin Thakorji Shangar', 'Edit names / active / display order (Full Admin + Content Editor) or price (Full Admin only); audited dressup.shangar_item_updated from → to', {
+        description: 'price 0 = Free. Unlike uploaded items, a Free item can be given a price here (profiles that did not buy it then need to buy it). 403 ROLE_FORBIDDEN (price by a Content Editor), 404 ITEM_NOT_FOUND.',
+        security: admin, parameters: [{ name: 'catalogKey', in: 'path', required: true, schema: str({ pattern: '^[a-z]{1,20}:\\d{1,3}$', example: 'head:1', description: '<group>:<index> in the app catalogue (ThakorjiShangarCatalog.cs)' }) }], requestBody: body(obj({ nameEn: str({ maxLength: 80 }), nameGu: str({ maxLength: 80, nullable: true }), price: int({ minimum: 0, maximum: 1000000 }), active: bool(), sortOrder: int() })),
+        responses: { 200: ok('Updated', obj({ item: ref('AdminShangarItem') })), ...errors(400, 401, 403, 404) } }),
+    },
+    '/admin/dressup/thakorji-shangar/categories/{category}': { patch: op('Admin Thakorji Shangar', 'Lock or unlock a Thakorji category (Full Admin + Content Editor); audited dressup.category_locked / dressup.category_unlocked', {
+      description: 'Locked: the app shows the category locked and its items cannot be bought or saved in a look (409 CATEGORY_LOCKED); looks saved before stay. Backgrounds starts locked. 404 CATEGORY_NOT_FOUND.',
+      security: admin, parameters: [{ name: 'category', in: 'path', required: true, schema: str({ example: 'backgrounds' }) }], requestBody: body(obj({ locked: bool() }, ['locked'])),
+      responses: { 200: ok('Updated', obj({ category: ref('ShangarCategory') })), ...errors(400, 401, 403, 404) } }) },
     '/admin/dressup': { get: op('Admin Dress Up', 'Every idol, category and item (inactive too) with owner counts, and the upload limits (Full Admin + Content Editor)', {
       security: admin, responses: { 200: ok('Dress Up', obj({ idols: { type: 'array', items: { allOf: [ref('DressUpIdol'), obj({ active: bool(), categories: { type: 'array', items: obj({ key: str(), name: obj({ en: str(), gu: str({ nullable: true }) }), layerOrder: int(), items: { type: 'array', items: ref('AdminDressUpItem') } }) } })] } }, limits: ref('DressUpLimits') })), ...errors(401, 403) } }) },
     '/admin/dressup/idols/{idol}': { patch: op('Admin Dress Up', 'Edit names / active (Full Admin + Content Editor) or the canvas size (Full Admin only); audited dressup.idol_updated', {

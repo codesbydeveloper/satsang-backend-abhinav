@@ -59,7 +59,8 @@ test('migration: two idols, fixed layer order (+ flute for Krishna), no items un
   const [t, k] = r.body.idols;
   assert.deepEqual(t.canvas, { width: 2048, height: 2048 });
   assert.equal(t.base, null);
-  assert.deepEqual(t.categories.map((c) => c.key), ['lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear']);
+  assert.deepEqual(t.categories.map((c) => c.key), ['backgrounds', 'lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear']);
+  assert.deepEqual(t.categories.map((c) => c.locked), [true, false, false, false, false, false, false, false], 'Backgrounds starts locked (migration 043)');
   assert.deepEqual(k.categories.map((c) => c.key), ['lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear', 'flute']);
   assert.deepEqual(k.categories.map((c) => c.layerOrder), [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.deepEqual(k.name, { en: 'Krishna', gu: 'કૃષ્ણ' });
@@ -98,7 +99,7 @@ test('placeholder seed: 5 items per category (+5 flutes), prices 0–80, files u
   assert.match(file.headers['cache-control'], /max-age=31536000/);
   assert.match(file.headers['cache-control'], /immutable/);
 
-  const count = async () => Number((await h.query('SELECT COUNT(*) AS n FROM dressup_items'))[0].n);
+  const count = async () => Number((await h.query('SELECT COUNT(*) AS n FROM dressup_items WHERE source = \'upload\''))[0].n);
   assert.equal(await count(), 75);
   const again = await seedPlaceholders();
   assert.deepEqual(again, { created: 0, redrawn: 0, skipped: 75, bases: 0 });
@@ -325,7 +326,7 @@ test('admin upload: PNG with alpha at exactly the canvas size, ≤ 5 MB; thumbna
   const priced = await createItem(ed, await png(SMALL, SMALL), { ...fields, price: 30 });
   assert.equal(priced.status, 403);
   assert.equal(priced.body.error.code, 'ROLE_FORBIDDEN');
-  assert.equal(Number((await h.query('SELECT COUNT(*) AS n FROM dressup_items'))[0].n), 0, 'nothing stored on any failure');
+  assert.equal(Number((await h.query('SELECT COUNT(*) AS n FROM dressup_items WHERE source = \'upload\''))[0].n), 0, 'nothing stored on any failure');
 
   const r = await createItem(ed, await png(SMALL, SMALL), { ...fields, offsetX: -4, offsetY: 6 });
   assert.equal(r.status, 201, JSON.stringify(r.body));
@@ -416,13 +417,13 @@ test('admin delete: unused → deleted with its files; owned or in a saved Shang
 test('admin order: categories (layer order) and items inside a category; invalid lists rejected; audited', async () => {
   const cat = await seeded();
   const ed = await admin('content_editor', 'ed@example.org');
-  const keys = ['lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear'];
+  const keys = ['backgrounds', 'lower_wear', 'upper_wear', 'shoes', 'bracelets', 'earrings', 'accessories', 'headwear'];
   const bad = await api().put('/api/v1/admin/dressup/idols/thakorji/categories/order').set(ed).send({ categories: keys.slice(1) });
   assert.equal(bad.status, 400);
   assert.equal(bad.body.error.code, 'ORDER_INVALID');
   const flute = await api().put('/api/v1/admin/dressup/idols/thakorji/categories/order').set(ed).send({ categories: [...keys.slice(1), 'flute'] });
   assert.equal(flute.body.error.code, 'ORDER_INVALID');
-  const newOrder = ['upper_wear', 'lower_wear', ...keys.slice(2)];
+  const newOrder = ['upper_wear', 'lower_wear', ...keys.filter((k) => !['upper_wear', 'lower_wear'].includes(k))];
   const ok = await api().put('/api/v1/admin/dressup/idols/thakorji/categories/order').set(ed).send({ categories: newOrder });
   assert.equal(ok.status, 200);
   const app = (await api().get('/api/v1/dressup/idols')).body;
