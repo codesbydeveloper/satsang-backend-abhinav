@@ -17,10 +17,19 @@ curl -X GET 'http://localhost:3000/api/v1/learn/sanatan-pdfs'
   "id": 1, "title": { "en": "Bhagavad Gita", "gu": "ભગવદ્ ગીતા" }, "description": { "en": "The song of God", "gu": null },
   "cover": { "url": "http://localhost:3000/media/learn/covers/<sha256>.png", "version": "9c1f…", "width": 600, "height": 800 },
   "url": "http://localhost:3000/media/learn/pdfs/<sha256>.pdf", "version": "3f1c…", "mimeType": "application/pdf",
-  "size": 1843200, "pageCount": 48 } ] }
+  "size": 1843200, "pageCount": 48,
+  "files": {
+    "en": { "url": "http://localhost:3000/media/learn/pdfs/<sha256>.pdf", "version": "3f1c…", "mimeType": "application/pdf", "size": 1843200, "pageCount": 48 },
+    "gu": { "url": "http://localhost:3000/media/learn/pdfs/<sha256>.pdf", "version": "7a2d…", "mimeType": "application/pdf", "size": 2011400, "pageCount": 52 }
+  } } ] }
 ```
 
+Without a Gujarati file: `"gu": { "url": null, "version": null, "mimeType": null, "size": null, "pageCount": null }`.
+
 - Only published PDFs, in display order. `size` is in bytes. `cover` is `null` when there is none.
+- **Files:** `files.en` is the English PDF (always there; the same as the top-level `url`, `version`, `size`, `pageCount`,
+  kept for older app builds). `files.gu` is the optional Gujarati PDF with its own size and page count; when its `url` is
+  `null`, open the English file.
 - **Language:** both languages are sent, as for Music and News: show `gu` when the content language is Gujarati and it is
   not `null`, else `en`.
 - The URLs open without a login and never change content: download once and cache by `id` + `version`.
@@ -33,7 +42,7 @@ curl -X GET 'http://localhost:3000/api/v1/admin/learn/sanatan-pdfs' -H 'Authoriz
 curl -X GET 'http://localhost:3000/api/v1/admin/learn/sanatan-pdfs/1' -H 'Authorization: Bearer ADMIN_TOKEN'
 ```
 
-The app's fields plus `published`, `sortOrder`, `sha256`, `createdBy`, `createdAt`, `updatedBy`, `updatedAt`; the list also has `limits`.
+The app's fields plus `published`, `sortOrder`, `sha256`, `sha256Gu` (null without a Gujarati file), `createdBy`, `createdAt`, `updatedBy`, `updatedAt`; the list also has `limits`.
 
 ## Create
 
@@ -68,11 +77,30 @@ curl -X PATCH 'http://localhost:3000/api/v1/admin/learn/sanatan-pdfs/1' -H 'Auth
 
 ## Replace the PDF
 
-Texts, cover, order and published stay. The old file is deleted and the URL changes. A failed upload keeps the old file.
+Texts, cover, the Gujarati file, order and published stay. A file that is already any entry's English or Gujarati file: 409 `PDF_DUPLICATE`. The old file is deleted and the URL changes. A failed upload keeps the old file.
 
 ```bash
 curl -X PUT 'http://localhost:3000/api/v1/admin/learn/sanatan-pdfs/1/file' -H 'Authorization: Bearer ADMIN_TOKEN' -F 'file=@gita-new.pdf;type=application/pdf'
 ```
+
+## Gujarati PDF: upload or replace, remove
+
+Optional, one per entry; the English file stays required and is never touched here. The same checks as the English file:
+a real PDF (it is opened to count the pages), at most 25 MB, no password. A file that is already any entry's English or
+Gujarati file is refused (409 `PDF_DUPLICATE`); uploading the same Gujarati file again is fine. Replacing deletes the old
+Gujarati file; a failed upload keeps it.
+
+```bash
+curl -X PUT 'http://localhost:3000/api/v1/admin/learn/sanatan-pdfs/1/gujarati-file' -H 'Authorization: Bearer ADMIN_TOKEN' -F 'file=@gita-gu.pdf;type=application/pdf'
+
+curl -X DELETE 'http://localhost:3000/api/v1/admin/learn/sanatan-pdfs/1/gujarati-file' -H 'Authorization: Bearer ADMIN_TOKEN'
+```
+
+Expected 200 `{ "pdf": { …, "files": { "en": { … }, "gu": { "url": "…", "size": 2011400, "pageCount": 52, … } } } }`; after the
+remove, every `files.gu` field is `null`.
+- No file: 400 `FILE_REQUIRED`; not a .pdf / `application/pdf`: 400 `FILE_TYPE_NOT_ALLOWED`; damaged: 400 `PDF_INVALID`;
+  password: 400 `PDF_PASSWORD_PROTECTED`; over 25 MB: 413 `FILE_TOO_LARGE`; duplicate: 409 `PDF_DUPLICATE`.
+- Removing when there is none: 404 `GUJARATI_FILE_NOT_FOUND`. Unknown entry: 404 `PDF_NOT_FOUND`.
 
 ## Cover: upload or replace, remove
 
@@ -104,7 +132,7 @@ curl -X PUT 'http://localhost:3000/api/v1/admin/learn/sanatan-pdfs/order' -H 'Au
 
 ## Delete
 
-Removes the PDF, its file and its cover; the URLs then give 404.
+Removes the entry, its English file, its Gujarati file (if any) and its cover; the URLs then give 404.
 
 ```bash
 curl -X DELETE 'http://localhost:3000/api/v1/admin/learn/sanatan-pdfs/1' -H 'Authorization: Bearer ADMIN_TOKEN'
@@ -113,4 +141,4 @@ curl -X DELETE 'http://localhost:3000/api/v1/admin/learn/sanatan-pdfs/1' -H 'Aut
 Expected 200 `{ "deleted": true, "id": 1 }`. Unknown id: 404 `PDF_NOT_FOUND`.
 
 Audit log: `learn_pdf.uploaded`, `.updated`, `.replaced`, `.cover_uploaded`, `.cover_replaced`, `.cover_removed`,
-`.published`, `.unpublished`, `.reordered`, `.deleted`.
+`.gujarati_uploaded`, `.gujarati_replaced`, `.gujarati_removed`, `.published`, `.unpublished`, `.reordered`, `.deleted`.

@@ -26,9 +26,19 @@ const description = text(L.MAX.description);
 const fileName = (f) => String(f.originalname).slice(0, 120);
 const short = (sha) => (sha ? sha.slice(0, 16) : null);
 
-const duplicateOf = async (sha256) => {
-  const dup = (await query('SELECT id, title_en FROM sanatan_pdfs WHERE pdf_sha256 = ?', [sha256]))[0];
-  return dup && conflict('PDF_DUPLICATE', `This file is already uploaded as "${dup.title_en}" (PDF ${dup.id})`);
+/**
+ * 409 PDF_DUPLICATE when the file is already ANY entry's English or Gujarati file, except `keep`: the same entry's
+ * file in the same language (uploading the file it already has again is allowed).
+ */
+const duplicateOf = async (sha256, keep = null) => {
+  const rows = await query('SELECT id, title_en, pdf_sha256, pdf_gu_sha256 FROM sanatan_pdfs WHERE pdf_sha256 = ? OR pdf_gu_sha256 = ?', [sha256, sha256]);
+  for (const r of rows) {
+    for (const [lang, col, label] of [['en', 'pdf_sha256', 'English'], ['gu', 'pdf_gu_sha256', 'Gujarati']]) {
+      if (r[col] !== sha256 || (keep && Number(r.id) === Number(keep.id) && keep.lang === lang)) continue;
+      return conflict('PDF_DUPLICATE', `This file is already uploaded as the ${label} file of "${r.title_en}" (PDF ${r.id})`);
+    }
+  }
+  return null;
 };
 
 /** Runs the database write; when it fails, removes the files just stored for it (unless a row uses them). */
@@ -123,15 +133,41 @@ router.put('/:id/file', validate(idParam, 'params'), L.uploadPdf, async (req, re
   const cur = await load(id);
   const f = L.fileOf(req, 'file');
   const a = await L.inspectPdf(f);
-  if (a.sha256 !== cur.pdf_sha256) {
-    const dup = await duplicateOf(a.sha256);
-    if (dup) throw dup;
-  }
+  const dup = await duplicateOf(a.sha256, { id, lang: 'en' });
+  if (dup) throw dup;
   const rel = await L.storePdf(a);
   const before = await keepingFiles([rel], () => change(id, { pdf_path: rel, pdf_sha256: a.sha256, pdf_size: a.size, page_count: a.pageCount }, req.admin.id));
   await L.removeIfUnused(before.pdf_path);
   await audit(req, 'learn_pdf.replaced', { entityType: 'learn_pdf', entityId: id, details: {
     fileName: fileName(f), size: a.size, pageCount: a.pageCount, version: short(a.sha256), previousVersion: short(before.pdf_sha256) } });
+  res.json({ pdf: L.adminPdfView(await load(id)) });
+});
+
+// The optional Gujarati PDF (multipart, field "file"): upload or replace, with the same checks as the English file
+// (real PDF, ≤ 25 MB, no password, not already any entry's English or Gujarati file). The old Gujarati file is removed;
+// a failed upload keeps it. Audited learn_pdf.gujarati_uploaded / learn_pdf.gujarati_replaced.
+router.put('/:id/gujarati-file', validate(idParam, 'params'), L.uploadPdf, async (req, res) => {
+  const { id } = req.validated.params;
+  await load(id);
+  const f = L.fileOf(req, 'file');
+  const a = await L.inspectPdf(f);
+  const dup = await duplicateOf(a.sha256, { id, lang: 'gu' });
+  if (dup) throw dup;
+  const rel = await L.storePdf(a);
+  const before = await keepingFiles([rel], () => change(id, { pdf_gu_path: rel, pdf_gu_sha256: a.sha256, pdf_gu_size: a.size, page_count_gu: a.pageCount }, req.admin.id));
+  if (before.pdf_gu_path !== rel) await L.removeIfUnused(before.pdf_gu_path);
+  await audit(req, before.pdf_gu_path ? 'learn_pdf.gujarati_replaced' : 'learn_pdf.gujarati_uploaded', { entityType: 'learn_pdf', entityId: id, details: {
+    fileName: fileName(f), size: a.size, pageCount: a.pageCount, version: short(a.sha256), ...(before.pdf_gu_path ? { previousVersion: short(before.pdf_gu_sha256) } : {}) } });
+  res.json({ pdf: L.adminPdfView(await load(id)) });
+});
+
+// Removes the Gujarati PDF (the English one stays required). 404 GUJARATI_FILE_NOT_FOUND when there is none.
+router.delete('/:id/gujarati-file', validate(idParam, 'params'), async (req, res) => {
+  const { id } = req.validated.params;
+  if (!(await load(id)).pdf_gu_path) throw notFound('GUJARATI_FILE_NOT_FOUND', 'This PDF has no Gujarati file');
+  const before = await change(id, { pdf_gu_path: null, pdf_gu_sha256: null, pdf_gu_size: null, page_count_gu: null }, req.admin.id);
+  await L.removeIfUnused(before.pdf_gu_path);
+  await audit(req, 'learn_pdf.gujarati_removed', { entityType: 'learn_pdf', entityId: id, details: { version: short(before.pdf_gu_sha256), size: Number(before.pdf_gu_size) } });
   res.json({ pdf: L.adminPdfView(await load(id)) });
 });
 
@@ -169,15 +205,16 @@ const setPublished = (to, action) => async (req, res) => {
 router.post('/:id/publish', validate(idParam, 'params'), setPublished(true, 'published'));
 router.post('/:id/unpublish', validate(idParam, 'params'), setPublished(false, 'unpublished'));
 
-// Deletes the PDF, its file and its cover.
+// Deletes the entry, its English and Gujarati files and its cover.
 router.delete('/:id', validate(idParam, 'params'), async (req, res) => {
   const row = await tx(async (c) => {
     const r = await load(req.validated.params.id, c.query, 'FOR UPDATE');
     await c.query('DELETE FROM sanatan_pdfs WHERE id = ?', [r.id]);
     return r;
   });
-  await L.removeIfUnused(row.pdf_path, row.cover_path);
-  await audit(req, 'learn_pdf.deleted', { entityType: 'learn_pdf', entityId: row.id, details: { titleEn: row.title_en, version: short(row.pdf_sha256) } });
+  await L.removeIfUnused(row.pdf_path, row.pdf_gu_path, row.cover_path);
+  await audit(req, 'learn_pdf.deleted', { entityType: 'learn_pdf', entityId: row.id, details: {
+    titleEn: row.title_en, version: short(row.pdf_sha256), ...(row.pdf_gu_path ? { gujaratiVersion: short(row.pdf_gu_sha256) } : {}) } });
   res.json({ deleted: true, id: Number(row.id) });
 });
 

@@ -182,8 +182,16 @@ module.exports = {
         url: str({ example: 'https://api.example.org/media/learn/pdfs/3f1c…e9.pdf', description: 'Absolute; the file name is the SHA-256 of the content, served with Cache-Control max-age=1 year, immutable' }),
         version: str({ description: 'Changes with the file: cache offline by id + version' }), mimeType: str({ example: 'application/pdf' }),
         size: int({ description: 'Bytes', example: 1843200 }), pageCount: int({ example: 48 }),
+        files: obj({
+          en: ref('SanatanPdfFile'),
+          gu: { allOf: [ref('SanatanPdfFile')], description: 'The optional Gujarati PDF: every field null when there is none (open the English one then)' },
+        }, ['en', 'gu']),
       }),
-      AdminSanatanPdf: { allOf: [ref('SanatanPdf'), obj({ published: bool(), sortOrder: int(), sha256: str(), createdBy: int({ nullable: true }), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
+      SanatanPdfFile: obj({
+        url: str({ nullable: true, description: 'Absolute; content-hash file name, 1-year immutable cache' }), version: str({ nullable: true }),
+        mimeType: str({ nullable: true, example: 'application/pdf' }), size: int({ nullable: true, description: 'Bytes' }), pageCount: int({ nullable: true }),
+      }),
+      AdminSanatanPdf: { allOf: [ref('SanatanPdf'), obj({ published: bool(), sortOrder: int(), sha256: str(), sha256Gu: str({ nullable: true, description: 'SHA-256 of the Gujarati PDF; null when there is none' }), createdBy: int({ nullable: true }), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
       SanatanPdfLimits: obj({ maxBytes: int({ example: 26214400 }), maxMb: int({ example: 25 }), extensions: { type: 'array', items: str(), example: ['pdf'] }, coverMaxMb: int({ example: 5 }), coverExtensions: { type: 'array', items: str(), example: ['png', 'jpg'] }, titleMax: int({ example: 150 }), descriptionMax: int({ example: 500 }) }),
       QuizGroup: obj({ id: int(), mode: str({ enum: ['sanatan', 'satsang'] }), name: ref('Bilingual'), type: str({ enum: ['sabha_range', 'topic'] }) }),
       AdminQuizGroup: { allOf: [ref('QuizGroup'), obj({ active: bool(), sortOrder: int(), questions: int({ description: 'Questions using it (any status)' }), published: int(), createdAt: str(), updatedBy: int({ nullable: true }), updatedAt: str({ nullable: true }) })] },
@@ -964,7 +972,7 @@ module.exports = {
       responses: { 200: ok('Replaced', obj({ item: ref('AdminDressUpItem') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404) } }) },
     // ---- Question Bank (Milestone 3, chunk 3.1A, contract 6.5) ----
     '/learn/sanatan-pdfs': { get: op('Learn', 'Sanatan PDF library: the published PDFs in display order (public, works in Explore mode)', {
-      description: 'Texts in both languages; gu is null when missing: show English then. Download a PDF once and cache it offline by id + version.',
+      description: 'Texts in both languages; gu is null when missing: show English then. files.en is the English PDF (required; the same as the top-level url / version / size / pageCount), files.gu the optional Gujarati PDF (all fields null when there is none). Download a PDF once and cache it offline by id + version.',
       responses: { 200: ok('PDFs', obj({ pdfs: { type: 'array', items: ref('SanatanPdf') } })) } }) },
     '/quiz-groups': { get: op('Questions', 'Active quiz groups (Satsang Sabha ranges, Sanatan topics) in the admin order (public)', {
       parameters: [{ name: 'mode', in: 'query', schema: str({ enum: ['sanatan', 'satsang'] }) }],
@@ -1187,13 +1195,21 @@ module.exports = {
       patch: op('Admin Learn', 'Edit the titles and descriptions; null clears an optional text (audited learn_pdf.updated from → to)', {
         security: admin, parameters: [idParam], requestBody: body(obj({ titleEn: str({ maxLength: 150 }), titleGu: str({ maxLength: 150, nullable: true }), descriptionEn: str({ maxLength: 500, nullable: true }), descriptionGu: str({ maxLength: 500, nullable: true }) })),
         responses: { 200: ok('Updated', obj({ pdf: ref('AdminSanatanPdf') })), ...errors(400, 401, 403, 404) } }),
-      delete: op('Admin Learn', 'Delete a PDF, its file and its cover (audited learn_pdf.deleted)', {
+      delete: op('Admin Learn', 'Delete a PDF entry, its English and Gujarati files and its cover (audited learn_pdf.deleted)', {
         security: admin, parameters: [idParam], responses: { 200: ok('Deleted', obj({ deleted: bool(), id: int() })), ...errors(401, 403, 404) } }),
     },
     '/admin/learn/sanatan-pdfs/{id}/file': { put: op('Admin Learn', 'Replace the PDF file; everything else stays and the old file is removed (audited learn_pdf.replaced)', {
-      description: 'Same file rules and errors as the upload. A failed upload keeps the current file.',
+      description: 'Same file rules and errors as the upload; 409 PDF_DUPLICATE also when the file is any entry\'s Gujarati file. A failed upload keeps the current file.',
       security: admin, parameters: [idParam], requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }) }, ['file']) } } },
       responses: { 200: ok('Replaced', obj({ pdf: ref('AdminSanatanPdf') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404, 409) } }) },
+    '/admin/learn/sanatan-pdfs/{id}/gujarati-file': {
+      put: op('Admin Learn', 'Upload or replace the optional Gujarati PDF (audited learn_pdf.gujarati_uploaded / learn_pdf.gujarati_replaced)', {
+        description: 'Same checks as the English file: a real PDF (opened to count pages), ≤ 25 MB, no password (400 FILE_REQUIRED / FILE_TYPE_NOT_ALLOWED / PDF_INVALID / PDF_PASSWORD_PROTECTED, 413 FILE_TOO_LARGE). 409 PDF_DUPLICATE when the file is already any entry\'s English or Gujarati file (the same Gujarati file again is fine). The old Gujarati file is removed; a failed upload keeps it. The English file is not touched.',
+        security: admin, parameters: [idParam], requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }) }, ['file']) } } },
+        responses: { 200: ok('Saved', obj({ pdf: ref('AdminSanatanPdf') })), 413: { description: 'File too large', content: json(ref('Error')) }, ...errors(400, 401, 403, 404, 409) } }),
+      delete: op('Admin Learn', 'Remove the Gujarati PDF; the English file stays (audited learn_pdf.gujarati_removed; 404 GUJARATI_FILE_NOT_FOUND when there is none)', {
+        security: admin, parameters: [idParam], responses: { 200: ok('Removed', obj({ pdf: ref('AdminSanatanPdf') })), ...errors(401, 403, 404) } }),
+    },
     '/admin/learn/sanatan-pdfs/{id}/cover': {
       put: op('Admin Learn', 'Upload or replace the cover: PNG or JPEG, ≤ 5 MB, ≤ 4096 px a side (audited learn_pdf.cover_uploaded / cover_replaced)', {
         security: admin, parameters: [idParam], requestBody: { required: true, content: { 'multipart/form-data': { schema: obj({ file: str({ format: 'binary' }) }, ['file']) } } },

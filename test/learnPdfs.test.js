@@ -75,7 +75,9 @@ test('create with every field: views, stored files, served PDF, audit', async ()
   assert.match(got.headers['cache-control'], /immutable/);
 
   const [a] = await appList();
-  assert.deepEqual(a, { id: p.id, title: p.title, description: p.description, cover: p.cover, url: p.url, version: p.version, mimeType: 'application/pdf', size: file.length, pageCount: 3 });
+  const en = { url: p.url, version: p.version, mimeType: 'application/pdf', size: file.length, pageCount: 3 };
+  assert.deepEqual(a, { id: p.id, title: p.title, description: p.description, cover: p.cover, ...en,
+    files: { en, gu: { url: null, version: null, mimeType: null, size: null, pageCount: null } } });
   assert.equal((await auditRows('learn_pdf.uploaded')).length, 1);
   assert.deepEqual((await api().get(`${ADMIN}/${p.id}`).set(auth)).body.pdf, p);
 });
@@ -272,6 +274,110 @@ test('delete removes the row, the PDF and the cover; its URL is then 404', async
   assert.equal((await auditRows('learn_pdf.deleted')).length, 1);
 });
 
+// ---------------------------------------------------------------- optional Gujarati PDF file
+
+const putGu = (auth, id, file, name = 'gita-gu.pdf', type = 'application/pdf') => attachPdf(api().put(`${ADMIN}/${id}/gujarati-file`).set(auth), file, name, type);
+const NO_GU = { url: null, version: null, mimeType: null, size: null, pageCount: null };
+
+test('Gujarati file: upload, replace, remove; own size and page count; the app gets both files; English stays; audited', async () => {
+  const auth = await admin('content_editor', 'ed@example.org');
+  const p = await created(auth, 'Gita', { fields: { published: 'true' } });
+  assert.deepEqual(p.files.gu, NO_GU);
+  assert.equal(p.sha256Gu, null);
+
+  const gu1 = makePdf({ pages: 5, text: 'ગીતા 1' });
+  const up = await putGu(auth, p.id, gu1);
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  const g = up.body.pdf.files.gu;
+  assert.match(g.url, /\/media\/learn\/pdfs\/[0-9a-f]{64}\.pdf$/);
+  assert.deepEqual([g.size, g.pageCount, g.mimeType], [gu1.length, 5, 'application/pdf']);
+  assert.deepEqual(fs.readFileSync(localPath(g.url)), gu1);
+  assert.deepEqual(up.body.pdf.files.en, { url: p.url, version: p.version, mimeType: 'application/pdf', size: p.size, pageCount: p.pageCount }, 'English unchanged');
+  assert.equal(up.body.pdf.url, p.url);
+  const served = await api().get(new URL(g.url).pathname).buffer(true);
+  assert.equal(served.status, 200);
+  assert.match(served.headers['cache-control'], /immutable/);
+
+  const [app1] = await appList();
+  assert.deepEqual(app1.files.gu, g);
+  assert.equal(app1.files.en.url, p.url);
+
+  const gu2 = makePdf({ pages: 2, text: 'ગીતા 2' });
+  const rp = await putGu(auth, p.id, gu2);
+  assert.equal(rp.status, 200);
+  assert.deepEqual([rp.body.pdf.files.gu.size, rp.body.pdf.files.gu.pageCount], [gu2.length, 2]);
+  assert.notEqual(rp.body.pdf.files.gu.url, g.url);
+  assert.ok(!fs.existsSync(localPath(g.url)), 'the old Gujarati file is removed');
+  assert.ok(fs.existsSync(localPath(p.url)), 'the English file stays');
+  assert.equal((await putGu(auth, p.id, gu2)).status, 200, 'the same Gujarati file again is fine');
+  assert.ok(fs.existsSync(localPath(rp.body.pdf.files.gu.url)));
+
+  const del = await api().delete(`${ADMIN}/${p.id}/gujarati-file`).set(auth);
+  assert.equal(del.status, 200);
+  assert.deepEqual(del.body.pdf.files.gu, NO_GU);
+  assert.equal(del.body.pdf.url, p.url);
+  assert.ok(!fs.existsSync(localPath(rp.body.pdf.files.gu.url)));
+  assert.deepEqual((await appList())[0].files.gu, NO_GU);
+  code(await api().delete(`${ADMIN}/${p.id}/gujarati-file`).set(auth), 404, 'GUJARATI_FILE_NOT_FOUND');
+
+  const up1 = await auditRows('learn_pdf.gujarati_uploaded');
+  assert.equal(up1.length, 1);
+  const d = typeof up1[0].details === 'string' ? JSON.parse(up1[0].details) : up1[0].details;
+  assert.deepEqual([d.fileName, d.size, d.pageCount], ['gita-gu.pdf', gu1.length, 5]);
+  assert.equal((await auditRows('learn_pdf.gujarati_replaced')).length, 2);
+  assert.equal((await auditRows('learn_pdf.gujarati_removed')).length, 1);
+  // the English file is still required: it cannot be removed (there is no such endpoint)
+  assert.equal((await api().delete(`${ADMIN}/${p.id}/file`).set(auth)).status, 404);
+});
+
+test('Gujarati file: same validation as the English file; nothing stored or changed on failure', async () => {
+  const auth = await admin();
+  const p = await created(auth, 'Gita');
+  const before = storedFiles('pdfs').length;
+  code(await api().put(`${ADMIN}/${p.id}/gujarati-file`).set(auth), 400, 'FILE_REQUIRED');
+  code(await putGu(auth, p.id, makePdf(), 'gita.txt', 'text/plain'), 400, 'FILE_TYPE_NOT_ALLOWED');
+  code(await putGu(auth, p.id, Buffer.from('%PDF-1.4 not really a pdf'), 'fake.pdf'), 400, 'PDF_INVALID');
+  code(await putGu(auth, p.id, makePdf({ password: true, text: 'locked' })), 400, 'PDF_PASSWORD_PROTECTED');
+  code(await putGu(auth, p.id, Buffer.alloc(25 * MB + 1, 0x25)), 413, 'FILE_TOO_LARGE');
+  assert.equal(storedFiles('pdfs').length, before);
+  assert.deepEqual((await api().get(`${ADMIN}/${p.id}`).set(auth)).body.pdf.files.gu, NO_GU);
+  assert.equal((await auditRows('learn_pdf.gujarati_uploaded')).length, 0);
+  assert.equal((await api().put(`${ADMIN}/${p.id}/gujarati-file`).attach('file', makePdf(), { filename: 'a.pdf', contentType: 'application/pdf' })).status, 401);
+});
+
+test('duplicates are checked across every English and Gujarati file', async () => {
+  const auth = await admin();
+  const enA = makePdf({ text: 'A en' });
+  const guA = makePdf({ text: 'A gu' });
+  const a = await created(auth, 'A', { file: enA });
+  const b = await created(auth, 'B');
+  code(await putGu(auth, a.id, enA), 409, 'PDF_DUPLICATE');                // its own English file
+  code(await putGu(auth, b.id, enA), 409, 'PDF_DUPLICATE');                // another entry's English file
+  assert.equal((await putGu(auth, a.id, guA)).status, 200);
+  code(await putGu(auth, b.id, guA), 409, 'PDF_DUPLICATE');                // another entry's Gujarati file
+  code(await create(auth, { file: guA, fields: { titleEn: 'C' } }), 409, 'PDF_DUPLICATE');   // a new entry with a Gujarati file
+  code(await attachPdf(api().put(`${ADMIN}/${b.id}/file`).set(auth), guA), 409, 'PDF_DUPLICATE');   // English replace with a Gujarati file
+  code(await attachPdf(api().put(`${ADMIN}/${a.id}/file`).set(auth), guA), 409, 'PDF_DUPLICATE');   // its own Gujarati file as English
+  assert.equal((await attachPdf(api().put(`${ADMIN}/${a.id}/file`).set(auth), enA)).status, 200, 'its own English file again is fine');
+  assert.equal(Number((await h.query('SELECT COUNT(*) AS n FROM sanatan_pdfs'))[0].n), 2);
+});
+
+test('deleting an entry deletes both files (and the cover); other entries keep theirs', async () => {
+  const auth = await admin();
+  const keep = await created(auth, 'Keep');
+  const keepGu = (await putGu(auth, keep.id, makePdf({ text: 'keep gu' }))).body.pdf.files.gu;
+  const p = await created(auth, 'Gone', { cover: await png() });
+  const gu = (await putGu(auth, p.id, makePdf({ text: 'gone gu' }))).body.pdf.files.gu;
+  const r = await api().delete(`${ADMIN}/${p.id}`).set(auth);
+  assert.deepEqual(r.body, { deleted: true, id: p.id });
+  for (const u of [p.url, gu.url, p.cover.url]) assert.ok(!fs.existsSync(localPath(u)), u);
+  assert.equal((await api().get(new URL(gu.url).pathname)).status, 404);
+  assert.ok(fs.existsSync(localPath(keep.url)));
+  assert.ok(fs.existsSync(localPath(keepGu.url)));
+  const d = (await auditRows('learn_pdf.deleted'))[0];
+  assert.ok((typeof d.details === 'string' ? JSON.parse(d.details) : d.details).gujaratiVersion);
+});
+
 test('unknown or invalid id', async () => {
   const auth = await admin();
   const id = `${ADMIN}/999`;
@@ -280,6 +386,8 @@ test('unknown or invalid id', async () => {
   code(await attachPdf(api().put(`${id}/file`).set(auth), makePdf()), 404, 'PDF_NOT_FOUND');
   code(await api().put(`${id}/cover`).set(auth).attach('file', await png(), { filename: 'c.png', contentType: 'image/png' }), 404, 'PDF_NOT_FOUND');
   code(await api().delete(`${id}/cover`).set(auth), 404, 'PDF_NOT_FOUND');
+  code(await attachPdf(api().put(`${id}/gujarati-file`).set(auth), makePdf()), 404, 'PDF_NOT_FOUND');
+  code(await api().delete(`${id}/gujarati-file`).set(auth), 404, 'PDF_NOT_FOUND');
   code(await api().post(`${id}/publish`).set(auth), 404, 'PDF_NOT_FOUND');
   code(await api().delete(id).set(auth), 404, 'PDF_NOT_FOUND');
   code(await api().get(`${ADMIN}/abc`).set(auth), 400, 'VALIDATION_ERROR');
@@ -289,7 +397,7 @@ test('every Learn endpoint is in /api-docs', async () => {
   const { paths } = (await api().get('/api-docs.json')).body;
   const base = '/admin/learn/sanatan-pdfs';
   for (const [p, ms] of Object.entries({ '/learn/sanatan-pdfs': ['get'], [base]: ['get', 'post'], [`${base}/order`]: ['put'], [`${base}/{id}`]: ['get', 'patch', 'delete'],
-    [`${base}/{id}/file`]: ['put'], [`${base}/{id}/cover`]: ['put', 'delete'], [`${base}/{id}/publish`]: ['post'], [`${base}/{id}/unpublish`]: ['post'] })) {
+    [`${base}/{id}/file`]: ['put'], [`${base}/{id}/gujarati-file`]: ['put', 'delete'], [`${base}/{id}/cover`]: ['put', 'delete'], [`${base}/{id}/publish`]: ['post'], [`${base}/{id}/unpublish`]: ['post'] })) {
     for (const m of ms) assert.ok(paths[p]?.[m], `${m} ${p}`);
   }
 });

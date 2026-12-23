@@ -75,7 +75,7 @@ async function storeCover(file) {
 /** Removes stored files that no Sanatan PDF refers to any more. */
 async function removeIfUnused(...rels) {
   for (const rel of new Set(rels.filter(Boolean))) {
-    const n = (await query('SELECT COUNT(*) AS n FROM sanatan_pdfs WHERE pdf_path = ? OR cover_path = ?', [rel, rel]))[0].n;
+    const n = (await query('SELECT COUNT(*) AS n FROM sanatan_pdfs WHERE pdf_path = ? OR pdf_gu_path = ? OR cover_path = ?', [rel, rel, rel]))[0].n;
     if (!Number(n)) await removeFile(rel);
   }
 }
@@ -84,16 +84,29 @@ async function removeIfUnused(...rels) {
 
 const version = (sha) => sha.slice(0, 16);
 
-/** What the app gets. Texts in both languages, gu null when missing (the app falls back to English, as everywhere). */
+/** One PDF file of an entry; every field null when the entry has no file in that language (only possible for gu). */
+const fileView = (path_, sha, size, pages) => (path_
+  ? { url: fileUrl(path_), version: version(sha), mimeType: PDF_MIME, size: Number(size), pageCount: Number(pages) }
+  : { url: null, version: null, mimeType: null, size: null, pageCount: null });
+
+/**
+ * What the app gets. Texts in both languages, gu null when missing (the app falls back to English, as everywhere).
+ * files.en is the required English PDF (also at the top level: url, version, size, pageCount, as before); files.gu the
+ * optional Gujarati PDF (all fields null when there is none: open the English one then).
+ */
 const pdfView = (r) => ({
   id: Number(r.id),
   title: { en: r.title_en, gu: r.title_gu ?? null },
   description: { en: r.description_en ?? null, gu: r.description_gu ?? null },
   cover: r.cover_path ? { url: fileUrl(r.cover_path), version: version(r.cover_sha256), width: Number(r.cover_width), height: Number(r.cover_height) } : null,
   url: fileUrl(r.pdf_path), version: version(r.pdf_sha256), mimeType: PDF_MIME, size: Number(r.pdf_size), pageCount: Number(r.page_count),
+  files: {
+    en: fileView(r.pdf_path, r.pdf_sha256, r.pdf_size, r.page_count),
+    gu: fileView(r.pdf_gu_path, r.pdf_gu_sha256, r.pdf_gu_size, r.page_count_gu),
+  },
 });
 const adminPdfView = (r) => ({
-  ...pdfView(r), published: !!r.is_published, sortOrder: Number(r.sort_order), sha256: r.pdf_sha256,
+  ...pdfView(r), published: !!r.is_published, sortOrder: Number(r.sort_order), sha256: r.pdf_sha256, sha256Gu: r.pdf_gu_sha256 ?? null,
   createdBy: r.created_by == null ? null : Number(r.created_by), createdAt: r.created_at,
   updatedBy: r.updated_by == null ? null : Number(r.updated_by), updatedAt: r.updated_at,
 });
