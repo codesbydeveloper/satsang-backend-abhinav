@@ -34,7 +34,7 @@
     "morgan": "^1.12.1",
     "multer": "^2.5.0",
     "music-metadata": "^13.0.1",
-    "mysql2": "^3.24.6",
+    "mysql2": "^3.27.0",
     "nodemailer": "^10.1.1",
     "sharp": "^0.35.6",
     "swagger-ui-express": "^5.0.1",

@@ -17,6 +17,11 @@ const config = {
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'satsang_spark',
+    // A MySQL user on caching_sha2_password (the MySQL 8 default) connecting WITHOUT TLS needs the server's RSA
+    // public key on a full login. mysql2 3.26+ refuses to fetch it over plain TCP unless allowed (a man in the
+    // middle could swap the key). Safe when MySQL is on the same machine (127.0.0.1) or a private network;
+    // otherwise connect over TLS instead. Off by default.
+    allowPublicKeyRetrieval: bool(process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL),
   },
   jwtSecret: process.env.JWT_SECRET || 'dev-user-secret-change-me',
   adminJwtSecret: process.env.ADMIN_JWT_SECRET || 'dev-admin-secret-change-me',

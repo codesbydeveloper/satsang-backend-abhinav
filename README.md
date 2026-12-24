@@ -23,6 +23,8 @@ npm run seed:questions-sample # optional: 10 placeholder questions per mode ("[S
 npm run seed:admin -- you@example.org "a passphrase of 12+ characters" "Your Name"
 npm run dev                   # http://localhost:3000   (npm start for production)
 ```
+**Database connection:** MySQL 8 users default to `caching_sha2_password`. Over a connection without TLS, mysql2 (3.26+) will not fetch the server's RSA public key unless `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true`, and the connection fails with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. Set it to `true` only when MySQL runs on the same machine (`127.0.0.1`) or a private network; for a database reached over the internet, use TLS instead.
+
 Generate the secrets with `openssl rand -hex 32` (use a different value for `JWT_SECRET` and `ADMIN_JWT_SECRET`). In production the server refuses to start with the default secrets.
 
 Admins log in with their password and then a 6-digit code emailed to them, so SMTP must work in production (`MAIL_TRANSPORT=smtp`; with `console` the email, code included, is printed in the server console: development only). They can then create other admins from the Admin Panel (or `POST /admin/admins`).
